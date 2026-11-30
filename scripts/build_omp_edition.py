@@ -85,7 +85,7 @@ MODEL_ROLES = {"code_review", "executor", "challenger", "analyst", "plan", "test
 # verifies the names against an installed OMP package in CI.
 OMP_TOOLS = {
     "read", "bash", "edit", "ast_grep", "ast_edit", "ask", "debug", "eval",
-    "github", "glob", "grep", "find", "lsp", "checkpoint", "rewind",
+    "github", "gitlab", "glob", "grep", "find", "lsp", "checkpoint", "rewind",
     "context_notes", "new_context", "security_scan", "task", "wait", "todo",
     "web_search", "write", "memory_edit", "retain", "recall", "reflect",
     "learn", "manage_skill",
