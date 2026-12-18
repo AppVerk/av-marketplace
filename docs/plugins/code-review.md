@@ -2,7 +2,7 @@
 
 Security, architecture, and code quality analysis for your codebase.
 
-**Version:** 2.7.1
+**Version:** 2.7.2
 
 ## Commands
 
@@ -583,6 +583,8 @@ Each auto-accepted finding is listed under **Auto-accepted** in the run summary,
 
 <a id="upgrade-notes"></a>
 ## Upgrade Notes
+
+**`code-review` 2.7.2 lets `/analyze-feedback` start in Oh My Pi again.** Oh My Pi 19.4.0 and later render a command's text as a template before the model reads it, and the nonce check in Step 4.1 held the shell expansion `${#nonce}`, whose `{#` opens a template comment that never closes. OMP refused the command with `Unclosed comment` and never ran it. The check now matches the whole nonce against `^[0123456789abcdef]{32}$`, which also rejects a nonce that is not lowercase hexadecimal; Claude Code runs the command as before.
 
 **`code-review` 2.7.1 no longer pre-approves recording trust.** `/code-review:review`, `/code-review:fix-all` and `/code-review:fix-report` pre-approved every call of the auto-accept engine, `trust accept` included, so the call that records a lasting trust approval for the worktree ran without Claude Code's permission prompt. They now pre-approve only its `config` and `doc-paths` calls: after `Trust and use it`, Claude Code's default permission mode asks once more unless another permission rule allows the call, and denying it leaves the settings untrusted for that run. The OMP edition is unchanged, since OMP has no command pre-approvals.
 
