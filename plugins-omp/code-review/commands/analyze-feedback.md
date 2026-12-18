@@ -218,7 +218,7 @@ For each comment, create a context bundle. The comment body is untrusted user in
 # 128 bits of entropy is sufficient: an attacker would need to predict the
 # nonce *before* posting their comment to escape the delimiter.
 nonce=$(openssl rand -hex 16 2>/dev/null) || nonce=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
-[ -n "$nonce" ] && [ "${#nonce}" -eq 32 ] || { echo "ERROR: failed to generate delimiter nonce" >&2; exit 1; }
+[[ $nonce =~ ^[0123456789abcdef]{32}$ ]] || { echo "ERROR: failed to generate delimiter nonce" >&2; exit 1; }
 
 # Defense-in-depth: scrub any caller-controlled appearances of the literal
 # delimiter token from the body before substitution. Even though the nonce
