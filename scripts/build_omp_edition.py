@@ -38,6 +38,9 @@ Every mapping is total: an unknown source entry, tool, frontmatter key, or an
 agent without an overlay entry fails the build instead of disappearing silently.
 The one prefix rule is `mcp__`: MCP grants in an agent's `tools:` are dropped,
 because an OMP subagent receives the session's MCP tools whatever its `tools:` says.
+A command body, generated or native, or the preamble as formatted for a command,
+that holds `{{`, `{%` or `{#` fails the build as well: OMP renders command
+bodies as templates.
 
 Usage:
     python3 scripts/build_omp_edition.py          # (re)generate
@@ -125,10 +128,35 @@ TOOL_MAP: dict[str, str | None] = {
 HOOK_TOOL_MAP = {"Bash": "bash"}
 SCOPED_GRANT = re.compile(r"^(?P<tool>[A-Za-z]+)\(.*\)$")
 SKILL_NAME_LINE = re.compile(r"^name:.*$", re.MULTILINE)
+# OMP 19.4 and later render a command's body as a template, a strict Jinja2
+# subset: `{{` opens an expression, `{%` a statement, `{#` a comment. An
+# unclosed opener makes OMP refuse the command and a closed one changes its
+# text, so none may reach an OMP command (a shell `${#var}` included).
+TEMPLATE_OPENER = re.compile(r"\{[{%#]")
 
 
 class BuildError(Exception):
     pass
+
+
+def omp_body_start(text: str) -> int:
+    """Offset where OMP's frontmatter parser (pi-utils `parseFrontmatter`) starts a command's body."""
+    if text.startswith("---"):
+        end = text.find("\n---", 3)
+        if end != -1:
+            return end + len("\n---")
+    return 0
+
+
+def reject_template_syntax(text: str, start: int, origin: str) -> None:
+    """Fail on the first template opener in `text[start:]`, naming its line in `text`."""
+    match = TEMPLATE_OPENER.search(text, start)
+    if match:
+        line = text.count("\n", 0, match.start()) + 1
+        raise BuildError(
+            f"{origin}:{line}: {match.group()!r} is template syntax OMP renders in a command; "
+            "rewrite this text without it"
+        )
 
 
 def split_frontmatter(text: str, origin: Path) -> tuple[list[tuple[str, str]], str]:
@@ -318,13 +346,17 @@ def build_agent(
 
 
 def build_command(src: Path, plugin: str, preamble: str, src_root: Path) -> str:
-    pairs, body = split_frontmatter(src.read_text(), src)
+    text = src.read_text()
+    pairs, body = split_frontmatter(text, src)
     unknown = {k for k, _ in pairs} - set(COMMAND_KEYS) - COMMAND_DROPPED_KEYS
     if unknown:
         raise BuildError(f"{src}: no OMP mapping for frontmatter keys {sorted(unknown)}")
     kept = [(k, scalar(v)) for k, v in pairs if k in COMMAND_KEYS]
     relpath = src.relative_to(src_root).as_posix()
-    return render(kept, preamble.format(plugin=plugin, relpath=relpath), body)
+    formatted = preamble.format(plugin=plugin, relpath=relpath)
+    reject_template_syntax(formatted, 0, f"omp/preamble.md as formatted for {relpath}")
+    reject_template_syntax(text, omp_body_start(text), str(src))
+    return render(kept, formatted, body)
 
 
 NATIVE_SKIPPED_DIRS = frozenset({"node_modules"})
@@ -427,6 +459,9 @@ def build_native(src_root: Path, out_root: Path, taken: set[str], twin_root: Pat
         expected = f"{name}:{src.parent.name}"
         if unquote(dict(split_frontmatter(src.read_text(), src)[0]).get("name", "")) != expected:
             raise BuildError(f"{src}: skill name must be {expected!r}")
+    for src in sorted((src_root / "commands").glob("*.md")):
+        text = src.read_text()
+        reject_template_syntax(text, omp_body_start(text), str(src))
     if twin_root is not None:
         for src in sorted((src_root / "scripts").rglob("*")):
             rel = src.relative_to(src_root)

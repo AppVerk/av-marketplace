@@ -75,6 +75,12 @@ and plugin-table registry. See
 and `omp/preamble.md`. Never edit the generated files: change the source, run
 the script, commit both. CI runs it with `--check`.
 
+OMP 19.4 and later render a command's text as a template before the model
+reads it: `{{` opens an expression, `{%` a statement and `{#` a comment. The
+build fails when a generated or native command's body, or the preamble as
+formatted for a command, holds one of them, a shell `${#var}` included.
+Rewrite that text; escaping it would show the escape verbatim in Claude Code.
+
 A plugin gets an OMP edition by adding `omp/overlay/<name>.json`. Its mappings
 are total: an agent without an overlay entry, a tool without a `TOOL_MAP` entry,
 or an agent frontmatter key the script does not know fails the build rather

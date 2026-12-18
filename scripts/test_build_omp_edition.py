@@ -527,6 +527,47 @@ class TestGenerated(unittest.TestCase):
                 with self.assertRaisesRegex(BuildError, error):
                     build(root / "output", source)
 
+    def test_template_syntax_in_a_command_body_fails_the_build(self):
+        for text in ("{{ name }}", "{% if name %}", '[ "${#nonce}" -eq 32 ]'):
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                source = root / "source"
+                fixture(source)
+                put(source / "plugins/sample/commands/check.md", "---\ndescription: Check\n---\n\nFirst line.\n" + text + "\n")
+                with self.assertRaisesRegex(BuildError, r"commands/check\.md:6: '\{[{%#]'"):
+                    build(root / "output", source)
+
+    def test_single_braces_and_escaped_preamble_braces_still_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source"
+            fixture(source)
+            put(source / "omp/preamble.md", 'Source: {plugin}/{relpath}\napp={{"relay": False}}\n')
+            body = '{ echo ok; }\n"${nonce}"\n'
+            put(source / "plugins/sample/commands/check.md", "---\ndescription: Check\n---\n\n" + body)
+            build(root / "output", source)
+            command = (root / "output/plugins-omp/sample/commands/check.md").read_text()
+            self.assertIn('app={"relay": False}', command)
+            self.assertIn(body, command)
+
+    def test_template_syntax_in_the_formatted_preamble_fails_the_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source"
+            fixture(source)
+            put(source / "omp/preamble.md", "Source: {plugin}/{relpath}\nKeep {{{{ this }}}} out.\n")
+            with self.assertRaisesRegex(BuildError, r"omp/preamble\.md as formatted for commands/check\.md:2: '\{\{'"):
+                build(root / "output", source)
+
+    def test_template_syntax_from_a_command_file_name_fails_the_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source"
+            fixture(source)
+            put(source / "plugins/sample/commands/check{#.md", "---\ndescription: Odd\n---\n\nBody.\n")
+            with self.assertRaisesRegex(BuildError, r"omp/preamble\.md as formatted for commands/check\{#\.md:1: '\{#'"):
+                build(root / "output", source)
+
     def test_output_path_must_remain_within_generated_root(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -793,6 +834,32 @@ class TestNative(unittest.TestCase):
             put(native / "agents/worker.md", "---\nname: native:worker\ndescription: Worker\ntools: [read, ast_edit]\n---\n\nBody.\n")
             build_native(native, root / "out", set())
             self.assertTrue((root / "out/native/agents/worker.md").is_file())
+
+    def test_template_syntax_in_a_native_command_fails_the_build(self):
+        cases = {
+            "after frontmatter": ("---\ndescription: Run\n---\n\n{# note\n", r"commands/run\.md:5: '\{#'"),
+            "without frontmatter": ("Run it.\n{% if x %}\n", r"commands/run\.md:2: '\{%'"),
+        }
+        for label, (content, error) in cases.items():
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                native = native_fixture(root)
+                put(native / "commands/run.md", content)
+                with self.assertRaisesRegex(BuildError, error):
+                    build_native(native, root / "out", set())
+
+    def test_native_commands_without_template_syntax_build(self):
+        cases = {
+            "multiline frontmatter": "---\ndescription: >\n  Run it\n  twice\n---\n\nBody.\n",
+            "unmatched horizontal rule": "---\nNot frontmatter.\n",
+        }
+        for label, content in cases.items():
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                native = native_fixture(root)
+                put(native / "commands/run.md", content)
+                build_native(native, root / "out", set())
+                self.assertEqual((root / "out/native/commands/run.md").read_text(), content)
 
 
 class TestRemote(unittest.TestCase):
