@@ -6,6 +6,7 @@
     "documentation-auditor": { "role": "code_review" },
     "cross-verifier": { "role": "challenger" },
     "challenger": { "role": "challenger" },
+    "overview-reader": { "role": "challenger" },
     "composition-analyst": { "role": "analyst" },
     "decision-analyst": { "role": "analyst" },
     "feedback-analyzer": { "role": "analyst" },

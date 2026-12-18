@@ -36,7 +36,7 @@ Agents pick their model through model roles instead of a fixed model:
 | `code_review` | Code Review's auditors, Delivery's task reviewer |
 | `executor` | `code-review:fix-auto`, the developer agents, Delivery's implementer |
 | `tester` | QA's FE, BE and desktop testers |
-| `challenger` | Code Review's challenger and cross-verifier |
+| `challenger` | Code Review's challenger, cross-verifier and overview reader |
 | `analyst` | Code Review's composition analyst, decision analyst and feedback analyzer |
 | `plan` | OMP plan mode, QA's test planner and config author |
 | `advisor` | Plan Review's reviewer, QA's test-plan reviewer |

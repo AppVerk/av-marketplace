@@ -37,3 +37,6 @@ jobs:
 
       - name: Run the code-review auto-accept engine tests
         run: python3 plugins/code-review/tests/test_auto_accept.py
+
+      - name: Run the change overview script tests
+        run: python3 plugins/code-review/tests/test_overview.py

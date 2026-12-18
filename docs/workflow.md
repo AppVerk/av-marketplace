@@ -148,6 +148,8 @@ reports), or fix everything except `needs-decision` issues with `/fix-all`.
 **Next stage consumes:** the working tree with every accepted fix applied —
 still uncommitted; `/commit` picks the changes up.
 
+A standalone review of a branch also writes a [change overview](plugins/code-review.md#overview) and a section for the PR description, unless `overview_after_review` is `false`. After a Delivery run, use `/overview` in Claude Code or `/code-review:overview` in OMP before opening the PR.
+
 ### Stage 6 — Commit & PR *(commit)*
 
 **Purpose:** ship the change with a clean history and guarded pushes.
@@ -173,7 +175,7 @@ with pushes guarded by the plugin; feedback analysis persisted by
 | 2. Spec review | superutils | `/superutils:spec-review` | `docs/superpowers/specs/reviews/*` |
 | 3. Plan & implement | delivery or frontend/php/python-developer (or superpowers) | superpowers plan → subagent-driven execution (Delivery), or `CLAUDE.md` note → `developer` agent (or `/develop <task>`) | code on the branch |
 | 4. QA | qa | `/qa:run` (or `/qa:create-plan` first); Delivery runs it for testable deliveries | `.av/config.toml`, `docs/testing/plans/*`, `docs/testing/reports/*` |
-| 5. Code review | code-review | `/review`, then `/fix` · `/fix-report` · `/fix-all` | `docs/reviews/*` |
+| 5. Code review | code-review | `/review`, then `/fix` · `/fix-report` · `/fix-all` · `/overview` | `docs/reviews/*`, `docs/reviews/overviews/*` |
 | 6. Commit & PR | commit | `/commit` | commits (PR opened manually) |
 
 ## Outside the cycle
