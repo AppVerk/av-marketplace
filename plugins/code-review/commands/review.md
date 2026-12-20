@@ -1,5 +1,5 @@
 ---
-allowed-tools: Bash(gh issue view:*), Bash(gh search:*), Bash(gh issue list:*), Bash(gh pr comment:*), Bash(gh pr diff:*), Bash(gh pr view:*), Bash(gh pr list:*), Bash(git:*), mcp__github, mcp__sequential_thinking, Bash(semgrep:*), Bash(bandit:*), Bash(trufflehog:*), Bash(pip-audit:*), Bash(uv:*), Bash(npm:*), Bash(safety:*), Bash(poetry:*), Bash(go:*), Bash(yarn:*), Bash(pnpm:*), Bash(ruff:*), Bash(mypy:*), Bash(black:*), Bash(flake8:*), Bash(pylint:*), Bash(eslint:*), Bash(tsc:*), Bash(npx:*), Bash(prettier:*), Bash(radon:*), Bash(vulture:*), Bash(wc:*), Bash(find:*), Bash(sort:*), Bash(head:*), Bash(tail:*), Bash(awk:*), Bash(grep:*), Bash(command:*), Bash(echo:*), Bash(jq:*), Bash(cat:*), Bash(uniq:*), Bash(cut:*), Bash(xargs:*), Bash(mktemp:*), Bash(python:*), Bash(node:*), TaskCreate, TaskUpdate, TaskList, Write, AskUserQuestion, Task, Bash(bash ${CLAUDE_PLUGIN_ROOT}/skills/docs-drift/scripts/docs_drift.sh *), Bash(python3 ${CLAUDE_PLUGIN_ROOT}/skills/decision-gate/scripts/auto_accept.py config *), Skill(code-review:fix-all), Skill(code-review:fix-report)
+allowed-tools: Bash(gh issue view:*), Bash(gh search:*), Bash(gh issue list:*), Bash(gh pr comment:*), Bash(gh pr diff:*), Bash(gh pr view:*), Bash(gh pr list:*), Bash(git:*), mcp__github, mcp__sequential_thinking, Bash(semgrep:*), Bash(bandit:*), Bash(trufflehog:*), Bash(pip-audit:*), Bash(uv:*), Bash(npm:*), Bash(safety:*), Bash(poetry:*), Bash(go:*), Bash(yarn:*), Bash(pnpm:*), Bash(ruff:*), Bash(mypy:*), Bash(black:*), Bash(flake8:*), Bash(pylint:*), Bash(eslint:*), Bash(tsc:*), Bash(npx:*), Bash(prettier:*), Bash(radon:*), Bash(vulture:*), Bash(wc:*), Bash(find:*), Bash(sort:*), Bash(head:*), Bash(tail:*), Bash(awk:*), Bash(grep:*), Bash(command:*), Bash(echo:*), Bash(jq:*), Bash(cat:*), Bash(uniq:*), Bash(cut:*), Bash(xargs:*), Bash(mktemp:*), Bash(python:*), Bash(node:*), TaskCreate, TaskUpdate, TaskList, Write, AskUserQuestion, Task, Bash(bash ${CLAUDE_PLUGIN_ROOT}/skills/docs-drift/scripts/docs_drift.sh *), Bash(python3 ${CLAUDE_PLUGIN_ROOT}/skills/decision-gate/scripts/auto_accept.py config *), Skill(code-review:fix-all), Skill(code-review:fix-report), Skill(code-review:overview), Skill(code-review:overview-format), Bash(python3 ${CLAUDE_PLUGIN_ROOT}/skills/overview-format/scripts/overview.py scope *), Bash(python3 ${CLAUDE_PLUGIN_ROOT}/skills/overview-format/scripts/overview.py paths *), Bash(python3 ${CLAUDE_PLUGIN_ROOT}/skills/overview-format/scripts/overview.py check *), Bash(python3 ${CLAUDE_PLUGIN_ROOT}/skills/overview-format/scripts/overview.py text *), Bash(python3 ${CLAUDE_PLUGIN_ROOT}/skills/overview-format/scripts/overview.py serve *), Read, Edit, Glob, Grep, mcp__plugin_playwright_playwright__browser_resize, mcp__plugin_playwright_playwright__browser_navigate, mcp__plugin_playwright_playwright__browser_emulate_media, mcp__plugin_playwright_playwright__browser_evaluate, mcp__plugin_playwright_playwright__browser_take_screenshot, mcp__plugin_playwright_playwright__browser_console_messages, mcp__plugin_playwright_playwright__browser_close, mcp__playwright__browser_resize, mcp__playwright__browser_navigate, mcp__playwright__browser_emulate_media, mcp__playwright__browser_evaluate, mcp__playwright__browser_take_screenshot, mcp__playwright__browser_console_messages, mcp__playwright__browser_close
 description: Perform comprehensive analysis - security, performance, architecture, maintainability. Generate review comments with line references, code examples, and actionable recommendations.
 model: opus 
 argument-hint: [description]
@@ -178,7 +178,7 @@ Use Task tool with these EXACT parameters:
 
 **Immediately after launching both subagents, create ALL progress tasks:**
 
-Use TaskCreate for each of the following (in a single response, all 5 tasks):
+Use TaskCreate for each of the following (in a single response, all 9 tasks):
 
 | # | subject | activeForm |
 |---|---------|-----------|
@@ -190,8 +190,9 @@ Use TaskCreate for each of the following (in a single response, all 5 tasks):
 | 6 | Run verification (Cross-Verifier + Challenger) | Running verification... |
 | 7 | Save review to file | Saving review to file... |
 | 8 | Run post-review action | Running post-review action... |
+| 9 | Write change overview | Writing change overview... |
 
-Note: All 8 tasks are always created, except for an empty scope, which creates none.
+Note: All 9 tasks are always created, except for an empty scope, which creates none.
 
 **After creating all tasks:** Immediately mark task 1 as `completed` (auditors are already launched) and task 2 as `in_progress`.
 
@@ -668,9 +669,9 @@ If any of these steps fails, print `Review not saved: <error>` and continue to S
    >
    > `/fix <paste issue block from above>`
 
-   With `N` = 0, print `Review complete. No issues found.` Then mark task 8 as `completed` and stop.
+   With `N` = 0, print `Review complete. No issues found.` Then mark task 8 as `completed` and go to Step 8.
 
-2. **No issues.** `N` = 0 → print `Review complete. No issues found.`, mark task 8 as `completed` and stop. Nothing is asked and nothing runs.
+2. **No issues.** `N` = 0 → print `Review complete. No issues found.`, mark task 8 as `completed` and go to Step 8. Nothing is asked and no fix command runs.
 
 3. **Read `after_review`.** Run the engine's `config`:
    - Claude Code: `python3 ${CLAUDE_PLUGIN_ROOT}/skills/decision-gate/scripts/auto_accept.py config`, exactly this form, without quotes around the script path, to match this command's permission pre-approval.
@@ -712,7 +713,24 @@ If any of these steps fails, print `Review not saved: <error>` and continue to S
 
    In OMP, when step 3's `realpath` failed there is no plugin root: instead of handing over, print `Post-review action: cannot locate code-review's commands; run /code-review:<ACTION> <REPORT> yourself.`
 
-The handover runs in this command's turn. In Claude Code this command's `allowed-tools` stay granted for the whole turn, so they are prompt-free while the handed-over command runs, its decision stage included; that stage still asks before any check outside its execution boundary (`code-review:decision-gate`, *The grant registry*).
+The handover runs in this command's turn. In Claude Code this command's `allowed-tools` stay granted for the whole turn, so they are prompt-free while the handed-over command runs, its decision stage included; that stage still asks before any check outside its execution boundary (`code-review:decision-gate`, *The grant registry*). When the handed-over command has finished, or when nothing was handed over, go to Step 8.
+
+---
+
+## Step 8: Change overview
+
+Delivery never runs this step: it carries this command out through Step 7 and writes the overview in its own step 8, which also passes the plan, QA and verification.
+
+1. **Nothing to describe.** An empty scope prints `Overview: skipped (nothing to review)` and ends here; it has no tasks. A scope of the whole repository (`REVIEW_BASE = none`) prints `Overview: skipped (the review covered the whole repository)`, marks task 9 as `completed` and ends here.
+2. **Read `overview_after_review`.** Mark task 9 as `in_progress`. Reuse the engine's `config` result when Step 7 step 3 ran; otherwise run `config` as that step says. `policy.overview_after_review` is `false` → print `Overview: skipped (overview_after_review = false in <provenance of code-review.overview_after_review>)`, mark task 9 as `completed` and stop. Any other result, a failed call or invalid configuration included, counts as `true`, the default.
+3. **Write it.** The args are these three lines:
+   ```
+   Changes reviewed by /code-review:review in <REVIEW_BASE>..HEAD.
+   Review report: <REPORT, or none when Step 6 printed `Review not saved:`>
+   Review fixes: <uncommitted when Step 7 handed the report to /code-review:fix-all or /code-review:fix-report, otherwise none>
+   ```
+   Claude Code: invoke the Skill tool with skill `code-review:overview` and these args, and carry it out completely. OMP: run `realpath skill://code-review:overview-format/scripts/overview.py` with Bash; the plugin root is the printed path without its trailing `/skills/overview-format/scripts/overview.py`. `read <plugin root>/commands/overview.md` and carry it out completely, as if it had been invoked with these args in place of its `$ARGUMENTS`. When `realpath` fails, print `Overview: not created (cannot locate code-review's commands; run /code-review:overview yourself)`.
+   The overview asks no questions and commits nothing; it finds the plan and the QA report itself. When it ends without an `Overview:` line, print `Overview: not created (<its error, or "no result">)`. Mark task 9 as `completed`.
 
 ---
 
@@ -762,6 +780,7 @@ An empty scope (Review Scope Phase) skips this checklist: it launches no agent, 
 - [ ] Review saved to `docs/reviews/` without asking, or `Review not saved:` printed
 - [ ] Post-review action resolved from `[code-review] after_review` (default `ask`)
 - [ ] Saved report handed to `/code-review:fix-all --yes` or `/code-review:fix-report`, or the fix commands printed
+- [ ] Step 8 printed the overview's `Overview:` line, `Overview: skipped (…)` or `Overview: not created (…)`
 
 **If ANY security or quality checkbox is unchecked: STOP. Complete those steps first.**
 

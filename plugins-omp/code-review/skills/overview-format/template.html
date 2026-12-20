@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="{{LANG}}" data-overview-mode="full">
+<head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{{TITLE}}</title>
+<style>
+/* Tern palette and type sizes keep the overview consistent with Pantheon and OMP in Tern. */
+:root {
+  color-scheme: light dark;
+  --page: #efefec; --panel: #fbfbfa; --card: #ffffff; --raise: #f4f4f2;
+  --l1: rgba(24,26,44,.06); --l2: rgba(24,26,44,.09); --l3: rgba(24,26,44,.14); --l4: rgba(24,26,44,.22);
+  --t1: #1b1c20; --t2: #55575f; --t3: #6a6c74; --t4: #b3b5bb;
+  --accent: #3d6fff; --accent-ink: #2448c4; --ok: #2fae74; --ok-ink: #15784b;
+  --warn: #d98a0b; --warn-ink: #9a5a00; --bad: #e5484d; --bad-ink: #c4262e;
+  --well: rgba(0,0,0,.022);
+  --accent-soft: rgba(61,111,255,.10); --accent-well: rgba(61,111,255,.05); --accent-ring: rgba(61,111,255,.16);
+  --ok-soft: rgba(47,174,116,.12); --ok-faint: rgba(47,174,116,.06);
+  --warn-soft: rgba(217,138,11,.13); --warn-well: rgba(217,138,11,.06); --bad-soft: rgba(229,72,77,.12);
+  --bad-well: rgba(229,72,77,.06);
+  --r-chip: 6px; --r-ctl: 8px; --r-card: 12px; --r-panel: 16px;
+  --sans: 'Geist', -apple-system, 'SF Pro Text', system-ui, 'Segoe UI', Roboto, sans-serif;
+  --mono: 'Ioskeley Mono Term', ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #08080a; --panel: #0f0f12; --card: #161619; --raise: #1d1d21;
+    --l1: rgba(255,255,255,.07); --l2: rgba(255,255,255,.10); --l3: rgba(255,255,255,.15); --l4: rgba(255,255,255,.24);
+    --t1: #ededed; --t2: #a1a1a1; --t3: #8a8a92; --t4: #55555c;
+    --accent: #5a8cff; --accent-ink: #9dbcff; --ok: #3ecf8e; --ok-ink: #3ecf8e;
+    --warn: #f5a524; --warn-ink: #f5a524; --bad: #ff6166; --bad-ink: #ff7b7f;
+    --well: rgba(255,255,255,.03);
+    --accent-soft: rgba(90,140,255,.16); --accent-well: rgba(90,140,255,.05); --accent-ring: rgba(90,140,255,.16);
+    --ok-soft: rgba(62,207,142,.16); --ok-faint: rgba(62,207,142,.07);
+    --warn-soft: rgba(245,165,36,.16); --warn-well: rgba(245,165,36,.07); --bad-soft: rgba(255,97,102,.16);
+    --bad-well: rgba(255,97,102,.07);
+  }
+}
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--t1); font: 14px/20px var(--sans); }
+main.sheet { max-width: 1180px; margin: 24px auto; padding: 32px 40px; background: var(--panel); border: 1px solid var(--l2); border-radius: var(--r-panel); }
+.content { min-width: 0; max-width: 760px; }
+#toc { margin-top: 40px; border-left: 2px solid var(--l2); padding-left: 14px; }
+#toc .toc-title, .fact-label { color: var(--t3); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+#toc ol { margin: 8px 0 0; list-style: none; padding: 0; }
+#toc a { display: flex; gap: 8px; padding: 3px 0; color: var(--t2); font: 13px/16px var(--sans); text-decoration: none; }
+#toc a:hover { color: var(--t1); }
+#toc .num { width: 2ch; color: var(--t3); font-variant-numeric: tabular-nums; }
+@media (min-width: 1100px) {
+  .with-toc { display: grid; grid-template-columns: minmax(0, 760px) 220px; column-gap: 48px; align-items: start; }
+  .with-toc .content { grid-area: 1 / 1; }
+  #toc { grid-area: 1 / 2; position: sticky; top: 24px; }
+}
+.kicker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; color: var(--t3); font: 12px/16px var(--mono); overflow-wrap: anywhere; }
+.kicker time { font-family: var(--sans); }
+h1 { margin: 12px 0 6px; font-size: 24px; line-height: 30px; font-weight: 600; }
+.lead { margin: 0 0 16px; max-width: 760px; color: var(--t1); font-size: 15px; line-height: 22px; }
+.facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.fact { padding: 12px 14px; background: var(--card); border: 1px solid var(--l2); border-radius: var(--r-card); }
+.fact > span { display: block; }
+.fact-value { font-size: 15px; font-weight: 600; }
+.fact-note { color: var(--t2); font: 12px/16px var(--sans); }
+@media (max-width: 719px) {
+  main.sheet { margin: 8px; padding: 16px; }
+  .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+section { margin-top: 40px; scroll-margin-top: 24px; }
+.section-kicker { color: var(--accent-ink); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+h2 { margin: 2px 0 4px; font-size: 17px; line-height: 24px; font-weight: 600; }
+h3 { margin: 0 0 6px; font-size: 15px; }
+p { margin: 0 0 8px; }
+.answer { margin-bottom: 12px; color: var(--t1); font: 14px/20px var(--sans); }
+.card { margin-top: 8px; padding: 14px 16px; background: var(--card); border: 1px solid var(--l2); border-radius: var(--r-card); }
+.verdicts { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 12px; }
+article.rule { border-left: 3px solid var(--l2); }
+article.rule[data-verdict="violated"] { border-left-color: var(--bad); }
+article.rule[data-verdict="at-risk"] { border-left-color: var(--warn); }
+article.rule[data-verdict="unverified"] { border-left-color: var(--t4); }
+article.rule[data-verdict="holds"] { border-left-color: var(--ok); }
+.rule-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.rule-id { color: var(--t3); font: 12px/16px var(--mono); }
+.rule-text { font-weight: 600; }
+.chip { display: inline-flex; align-items: center; min-height: 20px; padding: 0 8px; border-radius: var(--r-chip); font-size: 12px; font-weight: 600; }
+.chip.ok { background: var(--ok-soft); color: var(--ok-ink); }
+.chip.warn { background: var(--warn-soft); color: var(--warn-ink); }
+.chip.bad { background: var(--bad-soft); color: var(--bad-ink); }
+.chip.accent { background: var(--accent-soft); color: var(--accent-ink); }
+.chip.muted { background: var(--l1); color: var(--t2); }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--t4); }
+.dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); }
+.dot.bad { background: var(--bad); } .dot.accent { background: var(--accent); }
+.callout { margin: 12px 0 0; padding: 12px 16px; border-radius: var(--r-card); background: var(--accent-well); box-shadow: inset 0 0 0 1px var(--accent-ring); }
+.callout.warn { background: var(--warn-well); box-shadow: inset 0 0 0 1px var(--warn); }
+.callout.bad { background: var(--bad-well); box-shadow: inset 0 0 0 1px var(--bad); }
+.term { text-decoration: underline dotted var(--t3); text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: help; }
+.term:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 1px; border-radius: 3px; }
+/* Fallback: without anchor positioning the definition shows at the bottom of the window, so it never leaves the screen. */
+.term > .def { display: none; position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 10; width: max-content; max-width: min(480px, calc(100vw - 32px)); padding: 8px 10px; background: var(--raise); color: var(--t1); border: 1px solid var(--l3); border-radius: var(--r-ctl); font: 400 12px/16px var(--sans); letter-spacing: normal; text-transform: none; text-align: left; white-space: normal; pointer-events: none; }
+.term:is(:hover, :focus, :focus-within) > .def { display: block; }
+@position-try --term-start { left: 16px; right: auto; top: calc(anchor(bottom) + 6px); bottom: auto; }
+@position-try --term-start-above { left: 16px; right: auto; top: auto; bottom: calc(anchor(top) + 6px); }
+@supports (anchor-scope: --term) {
+  /* With anchor positioning the definition opens under the term and flips to stay inside the visible window. */
+  .term { anchor-name: --term; anchor-scope: --term; }
+  .term > .def { position: fixed; position-anchor: --term; left: anchor(left); top: calc(anchor(bottom) + 6px); bottom: auto; transform: none; max-width: min(320px, calc(100vw - 32px)); position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline, --term-start, --term-start-above; }
+}
+table { width: 100%; margin: 8px 0 12px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: 6px 16px 6px 0; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+th { color: var(--t3); font-size: 12px; font-weight: 600; border-bottom: 1px solid var(--l2); }
+td { border-bottom: 1px solid var(--l1); }
+td .chip { white-space: nowrap; }
+.cmp td.after { background: var(--ok-faint); padding-left: 6px; }
+.where { display: block; color: var(--t3); font: 12px/16px var(--sans); }
+.na, .none, .notes, .who, .action { color: var(--t2); }
+.rule-facts { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 4px 12px; margin: 8px 0; }
+dt { color: var(--t3); font: 12px/16px var(--sans); }
+dd { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+details { margin-top: 8px; background: var(--well); border-radius: var(--r-ctl); padding: 12px; }
+details > :last-child { margin-bottom: 0; }
+summary { color: var(--accent-ink); font: 600 13px/16px var(--sans); list-style: none; cursor: pointer; }
+summary::-webkit-details-marker { display: none; }
+summary::before { content: '›'; display: inline-block; margin-right: 6px; }
+details[open] > summary { margin-bottom: 8px; }
+details[open] > summary::before { transform: rotate(90deg); }
+code { padding: 0 .3em; border-radius: 4px; background: var(--l1); font: 12.5px var(--mono); overflow-wrap: anywhere; }
+pre { padding: 12px; overflow: auto; background: var(--raise); border: 1px solid var(--l2); border-radius: var(--r-ctl); font: 12.5px/18px var(--mono); }
+pre code { padding: 0; background: none; }
+.checklist { list-style: none; padding: 0; }
+.checklist li::before { content: '☐'; margin-right: 8px; color: var(--t3); }
+.steps li::marker { color: var(--t3); }
+.risk .chip { margin-bottom: 6px; }
+footer { margin-top: 40px; padding-top: 12px; border-top: 1px solid var(--l2); color: var(--t3); font-size: 12px; }
+.diagram, .mockup, .shot { margin: 0 0 12px; }
+.diagram svg, .mockup svg { display: block; height: auto; font-family: var(--sans); }
+.shot img { display: block; max-width: 100%; height: auto; border: 1px solid var(--l2); border-radius: var(--r-ctl); }
+figcaption { margin-top: 4px; color: var(--t3); font-size: 11px; }
+.lane { fill: var(--well); rx: 10; }
+.lane-label, .t-label { font-size: 11px; fill: var(--t3); }
+.lane-label { text-transform: uppercase; letter-spacing: .08em; }
+.box { fill: var(--card); stroke: var(--l3); }
+.box.new { fill: var(--ok-soft); stroke: var(--ok); }
+.box.changed { fill: var(--warn-soft); stroke: var(--warn); }
+.box.removed { fill: var(--bad-soft); stroke: var(--bad); stroke-dasharray: 4 3; }
+.box.ext { fill: none; stroke: var(--t4); stroke-dasharray: 4 3; }
+.group { fill: none; stroke: var(--l3); stroke-dasharray: 4 3; }
+.screen { fill: var(--card); stroke: var(--l4); }
+.blk { fill: var(--l2); }
+.edge { fill: none; stroke: var(--t3); stroke-width: 1.4; }
+.edge.hot { stroke: var(--accent); stroke-width: 2; }
+.arrow-head { fill: var(--t3); } .arrow-head.hot { fill: var(--accent); }
+.t-title { font-size: 13px; font-weight: 600; fill: var(--t1); }
+.t-sub { font-size: 12px; fill: var(--t2); }
+.t-mono { font: 12px var(--mono); fill: var(--t2); }
+@media print {
+  body { background: none; }
+  main.sheet { margin: 0; padding: 0; border: 0; }
+  .with-toc { display: block; }
+  #toc { display: none; }
+  .card, .diagram, .mockup, .shot { break-inside: avoid; }
+  .term { text-decoration: none; }
+  .term > .def { display: inline; position: static; transform: none; max-width: none; padding: 0; border: 0; background: none; color: var(--t2); font: inherit; }
+  .term > .def::before { content: " ("; }
+  .term > .def::after { content: ")"; }
+}
+</style>
+</head>
+<body>
+<main class="sheet">
+  <header id="summary">
+    <div class="kicker"><span class="chip muted">{{TASK_ID}}</span><span>{{HEAD}} → {{BASE}}</span><time>{{DATE}}</time></div>
+    <h1>{{TITLE}}</h1>
+    <p class="lead">{{LEAD}}</p>
+    <!-- The Rules value shows verdict counts, worst first, with a bad dot for violated or a warn dot for at-risk.
+         The Rules note gives status counts. The Risk value shows the highest level in the risks section. -->
+    <div class="facts">
+      <div class="fact"><span class="fact-label">Role</span><span class="fact-value">{{FACT_ROLE}}</span><span class="fact-note">{{FACT_ROLE_NOTE}}</span></div>
+      <div class="fact"><span class="fact-label">Rules</span><span class="fact-value">{{FACT_RULES}}</span><span class="fact-note">{{FACT_RULES_NOTE}}</span></div>
+      <div class="fact"><span class="fact-label">Risk</span><span class="fact-value">{{FACT_RISK}}</span><span class="fact-note">{{FACT_RISK_NOTE}}</span></div>
+      <div class="fact"><span class="fact-label">Checked</span><span class="fact-value">{{FACT_CHECKS}}</span><span class="fact-note">{{FACT_CHECKS_NOTE}}</span></div>
+    </div>
+    <!-- Only when a rule is violated, put p.callout.bad first. Name the violated rule IDs and what fails.
+         Name up to three, then say "and N more" if needed. Point to the rules section number.
+         After that, include p.callout.warn for uncommitted changes or review fixes. -->
+    {{CALLOUTS}}
+  </header>
+  <div class="layout with-toc">
+    <!-- full only -->
+    <nav id="toc" aria-label="Contents">
+      <div class="toc-title">Contents</div>
+      <ol>
+        <li><a href="#why"><span class="num">1</span>{{TOC_WHY}}</a></li>
+        <li><a href="#what"><span class="num">2</span>{{TOC_WHAT}}</a></li>
+        <li><a href="#rules"><span class="num">3</span>{{TOC_RULES}}</a></li>
+        <li><a href="#policies"><span class="num">4</span>{{TOC_POLICIES}}</a></li>
+        <li><a href="#changes"><span class="num">5</span>{{TOC_CHANGES}}</a></li>
+        <li><a href="#evidence"><span class="num">6</span>{{TOC_EVIDENCE}}</a></li>
+        <li><a href="#risks"><span class="num">7</span>{{TOC_RISKS}}</a></li>
+        <li><a href="#undo"><span class="num">8</span>{{TOC_UNDO}}</a></li>
+        <li><a href="#before-merge"><span class="num">9</span>{{TOC_BEFORE_MERGE}}</a></li>
+      </ol>
+    </nav>
+    <div class="content">
+      <!-- full only -->
+      <section id="why">
+        <div class="section-kicker">{{WHY_NUM}} · {{WHY_KICKER}}</div>
+        <h2>{{WHY_HEADING}}</h2>
+        <p class="answer">{{WHY_ANSWER}}</p>
+        <!-- Mark the first use of each term in each section, including the summary:
+             <span class="term" tabindex="0">lock<span class="def" role="tooltip">A temporary block on signing in.</span></span>
+             Use one plain-language sentence of at most 20 words. Skip the mark when the sentence already explains the term.
+             Do not mark terms in code, pre, svg, details, headings, .section-kicker, the .kicker line, the contents or the sources. -->
+        <p>{{WHY_BODY}}</p>
+      </section>
+      <!-- full only -->
+      <section id="what">
+        <div class="section-kicker">{{WHAT_NUM}} · {{WHAT_KICKER}}</div>
+        <h2>{{WHAT_HEADING}}</h2>
+        <p class="answer">{{WHAT_ANSWER}}</p>
+        <!-- Pick the figure as the skill's "Choosing the figure" says: this flow, a figure.mockup or figure.shot
+             of the screen, a map of changed parts, or none when only values change.
+             Adjust the boxes and arrows to the actual flow. Repeat the comparison row up to six times. -->
+        <figure class="diagram">
+          <svg viewBox="0 0 760 236" width="100%" role="img" aria-label="{{WHAT_DIAGRAM_LABEL}}">
+            <defs>
+              <marker id="arrow-what" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow-head" d="M0 0 L8 4 L0 8 Z"/></marker>
+              <marker id="arrow-what-hot" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow-head hot" d="M0 0 L8 4 L0 8 Z"/></marker>
+            </defs>
+            <rect class="lane" x="8" y="8" width="744" height="100"/>
+            <text class="lane-label" x="20" y="30">BEFORE</text>
+            <rect class="box" x="20" y="42" width="218" height="50" rx="8"/>
+            <rect class="box" x="270" y="42" width="218" height="50" rx="8"/>
+            <rect class="box" x="520" y="42" width="218" height="50" rx="8"/>
+            <path class="edge" d="M238 67 H267" marker-end="url(#arrow-what)"/>
+            <path class="edge" d="M488 67 H517" marker-end="url(#arrow-what)"/>
+            <text class="t-title" x="129" y="63" text-anchor="middle">Input</text>
+            <text class="t-sub" x="129" y="80" text-anchor="middle">{{WHAT_BEFORE_INPUT}}</text>
+            <text class="t-title" x="379" y="63" text-anchor="middle">Check</text>
+            <text class="t-sub" x="379" y="80" text-anchor="middle">{{WHAT_BEFORE_CHECK}}</text>
+            <text class="t-title" x="629" y="63" text-anchor="middle">Result</text>
+            <text class="t-sub" x="629" y="80" text-anchor="middle">{{WHAT_BEFORE_RESULT}}</text>
+            <rect class="lane" x="8" y="124" width="744" height="100"/>
+            <text class="lane-label" x="20" y="146">AFTER</text>
+            <rect class="box" x="20" y="158" width="166" height="50" rx="8"/>
+            <rect class="box" x="204" y="158" width="166" height="50" rx="8"/>
+            <rect class="box new" x="388" y="158" width="166" height="50" rx="8"/>
+            <rect class="box" x="572" y="158" width="166" height="50" rx="8"/>
+            <path class="edge" d="M186 183 H201" marker-end="url(#arrow-what)"/>
+            <path class="edge hot" d="M370 183 H385" marker-end="url(#arrow-what-hot)"/>
+            <path class="edge hot" d="M554 183 H569" marker-end="url(#arrow-what-hot)"/>
+            <text class="t-title" x="103" y="179" text-anchor="middle">Input</text>
+            <text class="t-sub" x="103" y="196" text-anchor="middle">{{WHAT_AFTER_INPUT}}</text>
+            <text class="t-title" x="287" y="179" text-anchor="middle">Check</text>
+            <text class="t-sub" x="287" y="196" text-anchor="middle">{{WHAT_AFTER_CHECK}}</text>
+            <text class="t-title" x="471" y="179" text-anchor="middle">New step</text>
+            <text class="t-sub" x="471" y="196" text-anchor="middle">{{WHAT_AFTER_NEW_STEP}}</text>
+            <text class="t-title" x="655" y="179" text-anchor="middle">Result</text>
+            <text class="t-sub" x="655" y="196" text-anchor="middle">{{WHAT_AFTER_RESULT}}</text>
+          </svg>
+          <figcaption>{{WHAT_DIAGRAM_CAPTION}}</figcaption>
+        </figure>
+        <table class="cmp">
+          <thead><tr><th>{{WHAT_COL_SITUATION}}</th><th>{{WHAT_COL_BEFORE}}</th><th>{{WHAT_COL_AFTER}}</th></tr></thead>
+          <tbody><tr><td>{{WHAT_SITUATION}}</td><td>{{WHAT_BEFORE}}</td><td class="after">{{WHAT_AFTER}}</td></tr></tbody>
+        </table>
+      </section>
+      <section id="rules">
+        <div class="section-kicker">{{RULES_NUM}} · {{RULES_KICKER}}</div>
+        <h2>{{RULES_HEADING}}</h2>
+        <p class="answer">{{RULES_ANSWER}}</p>
+        <!-- Show one chip per verdict present in div.verdicts, in the same verdict order as the cards.
+             Use one article.rule per touched rule, or a single p.none when no rule is touched.
+             Sort by data-verdict (violated|at-risk|unverified|holds), then by data-status (removed|weakened|changed|new|kept).
+             Number rule IDs in card order. A violated card requires data-origin: change|pre-existing|unknown.
+             Use bad, warn, muted and ok verdict chips in that order. The status chip is always muted.
+             For a pre-existing violation, add a muted origin chip before the rule ID.
+             Put the evidence row first. Cite the failure or passing result, or explain why the rule is at risk or unverified. -->
+        <div class="verdicts">{{RULE_VERDICT_COUNTS}}</div>
+        <article class="rule card" data-status="changed" data-verdict="holds">
+          <div class="rule-head"><span class="chip ok">{{RULE_VERDICT_LABEL}}</span><span class="chip muted">{{RULE_STATUS_LABEL}}</span><span class="rule-id">R1</span></div>
+          <p class="rule-text">{{RULE_TEXT}}</p>
+          <dl class="rule-facts">
+            <dt>{{LABEL_EVIDENCE}}</dt><dd class="evidence">{{RULE_EVIDENCE}}</dd>
+            <dt>{{LABEL_BEFORE}}</dt><dd>{{RULE_BEFORE}}</dd>
+            <dt>{{LABEL_GUARDED_BY}}</dt><dd>{{RULE_GUARDED_BY}}</dd>
+            <dt>{{LABEL_DEPENDS_ON}}</dt><dd>{{RULE_DEPENDS_ON}}</dd>
+          </dl>
+          <details><summary>{{RULE_DETAILS_SUMMARY}}</summary>{{RULE_DETAILS}}</details>
+        </article>
+      </section>
+      <section id="policies">
+        <div class="section-kicker">{{POLICIES_NUM}} · {{POLICIES_KICKER}}</div>
+        <h2>{{POLICIES_HEADING}}</h2>
+        <p class="answer">{{POLICIES_ANSWER}}</p>
+        <!-- Add a column per rule and a row per setting value; use p.none if no setting affects a rule. -->
+        <table class="policy-matrix">
+          <thead><tr><th>{{POLICY_COL_SETTING}}</th><th>R1 {{RULE_SHORT}}</th></tr></thead>
+          <tbody><tr><td class="setting"><code>{{SETTING}} = {{VALUE}}</code><span class="where">{{WHERE}}</span></td><td><span class="chip ok">{{EFFECT}}</span></td></tr></tbody>
+        </table>
+        <ul class="notes"><li>{{POLICY_NOTE}}</li></ul>
+        <details><summary>{{POLICY_EVIDENCE_SUMMARY}}</summary>{{POLICY_EVIDENCE}}</details>
+      </section>
+      <section id="changes">
+        <div class="section-kicker">{{CHANGES_NUM}} · {{CHANGES_KICKER}}</div>
+        <h2>{{CHANGES_HEADING}}</h2>
+        <p class="answer">{{CHANGES_ANSWER}}</p>
+        <!-- Repeat the card for each behavior group, not for individual files. -->
+        <article class="change card">
+          <h3>{{CHANGE_TITLE}}</h3>
+          <p>{{CHANGE_BEFORE_NOW}}</p>
+          <p class="who">{{CHANGE_WHO}}</p>
+          <details><summary>{{CHANGE_FILES_SUMMARY}}</summary>
+            <table class="files"><thead><tr><th>{{FILE_PATH}}</th><th>{{FILE_STATUS}}</th><th>+</th><th>−</th></tr></thead><tbody>{{CHANGE_FILES_ROWS}}</tbody></table>
+            {{CHANGE_CODE}}
+          </details>
+        </article>
+        <details><summary>All changed files ({{FILE_COUNT}})</summary>{{AREAS_TABLE}}</details>
+      </section>
+      <section id="evidence">
+        <div class="section-kicker">{{EVIDENCE_NUM}} · {{EVIDENCE_KICKER}}</div>
+        <h2>{{EVIDENCE_HEADING}}</h2>
+        <p class="answer">{{EVIDENCE_ANSWER}}</p>
+        <!-- Repeat the row for each check; cite the rule IDs the check supports. -->
+        <table class="evidence">
+          <thead><tr><th>{{EVIDENCE_COL_CHECK}}</th><th>{{EVIDENCE_COL_PROOF}}</th><th>{{EVIDENCE_COL_RESULT}}</th></tr></thead>
+          <tbody><tr><td>{{EVIDENCE_CHECK}}</td><td>{{EVIDENCE_PROOF}}</td><td><span class="chip ok">{{EVIDENCE_RESULT}}</span></td></tr></tbody>
+        </table>
+        <p>{{NOT_CHECKED}}</p>
+        <details><summary>{{RAW_SUMMARY}}</summary><pre class="raw">{{RAW_LINES}}</pre></details>
+      </section>
+      <section id="risks">
+        <div class="section-kicker">{{RISKS_NUM}} · {{RISKS_KICKER}}</div>
+        <h2>{{RISKS_HEADING}}</h2>
+        <p class="answer">{{RISKS_ANSWER}}</p>
+        <!-- Repeat the card for each risk; use bad for high, warn for medium, muted for low.
+             Each violated rule needs a High (bad) risk naming its ID. Each at-risk rule needs a risk naming its ID. -->
+        <article class="risk card"><span class="chip warn">{{RISK_LEVEL}}</span><p>{{RISK_TEXT}}</p><p class="action">{{RISK_ACTION}}</p></article>
+      </section>
+      <section id="undo">
+        <div class="section-kicker">{{UNDO_NUM}} · {{UNDO_KICKER}}</div>
+        <h2>{{UNDO_HEADING}}</h2>
+        <p class="answer">{{UNDO_ANSWER}}</p>
+        <!-- Repeat li for each rollback step. -->
+        <ol class="steps"><li>{{UNDO_STEP}}</li></ol>
+      </section>
+      <!-- full only -->
+      <section id="before-merge">
+        <div class="section-kicker">{{BEFORE_MERGE_NUM}} · {{BEFORE_MERGE_KICKER}}</div>
+        <h2>{{BEFORE_MERGE_HEADING}}</h2>
+        <p class="answer">{{BEFORE_MERGE_ANSWER}}</p>
+        <!-- Repeat li for each item to check before merging. -->
+        <ul class="checklist"><li>{{BEFORE_MERGE_ITEM}}</li></ul>
+      </section>
+    </div>
+  </div>
+  <footer id="sources">{{SOURCES}}</footer>
+</main>
+</body>
+</html>

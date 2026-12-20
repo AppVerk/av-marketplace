@@ -1,0 +1,442 @@
+<!doctype html>
+<html lang="en" data-overview-mode="full">
+<head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Lock an account after failed logins</title>
+<style>
+/* Tern palette and type sizes keep the overview consistent with Pantheon and OMP in Tern. */
+:root {
+  color-scheme: light dark;
+  --page: #efefec; --panel: #fbfbfa; --card: #ffffff; --raise: #f4f4f2;
+  --l1: rgba(24,26,44,.06); --l2: rgba(24,26,44,.09); --l3: rgba(24,26,44,.14); --l4: rgba(24,26,44,.22);
+  --t1: #1b1c20; --t2: #55575f; --t3: #6a6c74; --t4: #b3b5bb;
+  --accent: #3d6fff; --accent-ink: #2448c4; --ok: #2fae74; --ok-ink: #15784b;
+  --warn: #d98a0b; --warn-ink: #9a5a00; --bad: #e5484d; --bad-ink: #c4262e;
+  --well: rgba(0,0,0,.022);
+  --accent-soft: rgba(61,111,255,.10); --accent-well: rgba(61,111,255,.05); --accent-ring: rgba(61,111,255,.16);
+  --ok-soft: rgba(47,174,116,.12); --ok-faint: rgba(47,174,116,.06);
+  --warn-soft: rgba(217,138,11,.13); --warn-well: rgba(217,138,11,.06); --bad-soft: rgba(229,72,77,.12);
+  --bad-well: rgba(229,72,77,.06);
+  --r-chip: 6px; --r-ctl: 8px; --r-card: 12px; --r-panel: 16px;
+  --sans: 'Geist', -apple-system, 'SF Pro Text', system-ui, 'Segoe UI', Roboto, sans-serif;
+  --mono: 'Ioskeley Mono Term', ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #08080a; --panel: #0f0f12; --card: #161619; --raise: #1d1d21;
+    --l1: rgba(255,255,255,.07); --l2: rgba(255,255,255,.10); --l3: rgba(255,255,255,.15); --l4: rgba(255,255,255,.24);
+    --t1: #ededed; --t2: #a1a1a1; --t3: #8a8a92; --t4: #55555c;
+    --accent: #5a8cff; --accent-ink: #9dbcff; --ok: #3ecf8e; --ok-ink: #3ecf8e;
+    --warn: #f5a524; --warn-ink: #f5a524; --bad: #ff6166; --bad-ink: #ff7b7f;
+    --well: rgba(255,255,255,.03);
+    --accent-soft: rgba(90,140,255,.16); --accent-well: rgba(90,140,255,.05); --accent-ring: rgba(90,140,255,.16);
+    --ok-soft: rgba(62,207,142,.16); --ok-faint: rgba(62,207,142,.07);
+    --warn-soft: rgba(245,165,36,.16); --warn-well: rgba(245,165,36,.07); --bad-soft: rgba(255,97,102,.16);
+    --bad-well: rgba(255,97,102,.07);
+  }
+}
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--t1); font: 14px/20px var(--sans); }
+main.sheet { max-width: 1180px; margin: 24px auto; padding: 32px 40px; background: var(--panel); border: 1px solid var(--l2); border-radius: var(--r-panel); }
+.content { min-width: 0; max-width: 760px; }
+#toc { margin-top: 40px; border-left: 2px solid var(--l2); padding-left: 14px; }
+#toc .toc-title, .fact-label { color: var(--t3); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+#toc ol { margin: 8px 0 0; list-style: none; padding: 0; }
+#toc a { display: flex; gap: 8px; padding: 3px 0; color: var(--t2); font: 13px/16px var(--sans); text-decoration: none; }
+#toc a:hover { color: var(--t1); }
+#toc .num { width: 2ch; color: var(--t3); font-variant-numeric: tabular-nums; }
+@media (min-width: 1100px) {
+  .with-toc { display: grid; grid-template-columns: minmax(0, 760px) 220px; column-gap: 48px; align-items: start; }
+  .with-toc .content { grid-area: 1 / 1; }
+  #toc { grid-area: 1 / 2; position: sticky; top: 24px; }
+}
+.kicker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; color: var(--t3); font: 12px/16px var(--mono); overflow-wrap: anywhere; }
+.kicker time { font-family: var(--sans); }
+h1 { margin: 12px 0 6px; font-size: 24px; line-height: 30px; font-weight: 600; }
+.lead { margin: 0 0 16px; max-width: 760px; color: var(--t1); font-size: 15px; line-height: 22px; }
+.facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.fact { padding: 12px 14px; background: var(--card); border: 1px solid var(--l2); border-radius: var(--r-card); }
+.fact > span { display: block; }
+.fact-value { font-size: 15px; font-weight: 600; }
+.fact-note { color: var(--t2); font: 12px/16px var(--sans); }
+@media (max-width: 719px) {
+  main.sheet { margin: 8px; padding: 16px; }
+  .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+section { margin-top: 40px; scroll-margin-top: 24px; }
+.section-kicker { color: var(--accent-ink); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+h2 { margin: 2px 0 4px; font-size: 17px; line-height: 24px; font-weight: 600; }
+h3 { margin: 0 0 6px; font-size: 15px; }
+p { margin: 0 0 8px; }
+.answer { margin-bottom: 12px; color: var(--t1); font: 14px/20px var(--sans); }
+.card { margin-top: 8px; padding: 14px 16px; background: var(--card); border: 1px solid var(--l2); border-radius: var(--r-card); }
+.verdicts { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 12px; }
+article.rule { border-left: 3px solid var(--l2); }
+article.rule[data-verdict="violated"] { border-left-color: var(--bad); }
+article.rule[data-verdict="at-risk"] { border-left-color: var(--warn); }
+article.rule[data-verdict="unverified"] { border-left-color: var(--t4); }
+article.rule[data-verdict="holds"] { border-left-color: var(--ok); }
+.rule-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.rule-id { color: var(--t3); font: 12px/16px var(--mono); }
+.rule-text { font-weight: 600; }
+.chip { display: inline-flex; align-items: center; min-height: 20px; padding: 0 8px; border-radius: var(--r-chip); font-size: 12px; font-weight: 600; }
+.chip.ok { background: var(--ok-soft); color: var(--ok-ink); }
+.chip.warn { background: var(--warn-soft); color: var(--warn-ink); }
+.chip.bad { background: var(--bad-soft); color: var(--bad-ink); }
+.chip.accent { background: var(--accent-soft); color: var(--accent-ink); }
+.chip.muted { background: var(--l1); color: var(--t2); }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--t4); }
+.dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); }
+.dot.bad { background: var(--bad); } .dot.accent { background: var(--accent); }
+.callout { margin: 12px 0 0; padding: 12px 16px; border-radius: var(--r-card); background: var(--accent-well); box-shadow: inset 0 0 0 1px var(--accent-ring); }
+.callout.warn { background: var(--warn-well); box-shadow: inset 0 0 0 1px var(--warn); }
+.callout.bad { background: var(--bad-well); box-shadow: inset 0 0 0 1px var(--bad); }
+.term { text-decoration: underline dotted var(--t3); text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: help; }
+.term:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 1px; border-radius: 3px; }
+/* Fallback: without anchor positioning the definition shows at the bottom of the window, so it never leaves the screen. */
+.term > .def { display: none; position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 10; width: max-content; max-width: min(480px, calc(100vw - 32px)); padding: 8px 10px; background: var(--raise); color: var(--t1); border: 1px solid var(--l3); border-radius: var(--r-ctl); font: 400 12px/16px var(--sans); letter-spacing: normal; text-transform: none; text-align: left; white-space: normal; pointer-events: none; }
+.term:is(:hover, :focus, :focus-within) > .def { display: block; }
+@position-try --term-start { left: 16px; right: auto; top: calc(anchor(bottom) + 6px); bottom: auto; }
+@position-try --term-start-above { left: 16px; right: auto; top: auto; bottom: calc(anchor(top) + 6px); }
+@supports (anchor-scope: --term) {
+  /* With anchor positioning the definition opens under the term and flips to stay inside the visible window. */
+  .term { anchor-name: --term; anchor-scope: --term; }
+  .term > .def { position: fixed; position-anchor: --term; left: anchor(left); top: calc(anchor(bottom) + 6px); bottom: auto; transform: none; max-width: min(320px, calc(100vw - 32px)); position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline, --term-start, --term-start-above; }
+}
+table { width: 100%; margin: 8px 0 12px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: 6px 16px 6px 0; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+th { color: var(--t3); font-size: 12px; font-weight: 600; border-bottom: 1px solid var(--l2); }
+td { border-bottom: 1px solid var(--l1); }
+td .chip { white-space: nowrap; }
+.cmp td.after { background: var(--ok-faint); padding-left: 6px; }
+.where { display: block; color: var(--t3); font: 12px/16px var(--sans); }
+.na, .none, .notes, .who, .action { color: var(--t2); }
+.rule-facts { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 4px 12px; margin: 8px 0; }
+dt { color: var(--t3); font: 12px/16px var(--sans); }
+dd { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+details { margin-top: 8px; background: var(--well); border-radius: var(--r-ctl); padding: 12px; }
+details > :last-child { margin-bottom: 0; }
+summary { color: var(--accent-ink); font: 600 13px/16px var(--sans); list-style: none; cursor: pointer; }
+summary::-webkit-details-marker { display: none; }
+summary::before { content: '›'; display: inline-block; margin-right: 6px; }
+details[open] > summary { margin-bottom: 8px; }
+details[open] > summary::before { transform: rotate(90deg); }
+code { padding: 0 .3em; border-radius: 4px; background: var(--l1); font: 12.5px var(--mono); overflow-wrap: anywhere; }
+pre { padding: 12px; overflow: auto; background: var(--raise); border: 1px solid var(--l2); border-radius: var(--r-ctl); font: 12.5px/18px var(--mono); }
+pre code { padding: 0; background: none; }
+.checklist { list-style: none; padding: 0; }
+.checklist li::before { content: '☐'; margin-right: 8px; color: var(--t3); }
+.steps li::marker { color: var(--t3); }
+.risk .chip { margin-bottom: 6px; }
+footer { margin-top: 40px; padding-top: 12px; border-top: 1px solid var(--l2); color: var(--t3); font-size: 12px; }
+.diagram, .mockup, .shot { margin: 0 0 12px; }
+.diagram svg, .mockup svg { display: block; height: auto; font-family: var(--sans); }
+.shot img { display: block; max-width: 100%; height: auto; border: 1px solid var(--l2); border-radius: var(--r-ctl); }
+figcaption { margin-top: 4px; color: var(--t3); font-size: 11px; }
+.lane { fill: var(--well); rx: 10; }
+.lane-label, .t-label { font-size: 11px; fill: var(--t3); }
+.lane-label { text-transform: uppercase; letter-spacing: .08em; }
+.box { fill: var(--card); stroke: var(--l3); }
+.box.new { fill: var(--ok-soft); stroke: var(--ok); }
+.box.changed { fill: var(--warn-soft); stroke: var(--warn); }
+.box.removed { fill: var(--bad-soft); stroke: var(--bad); stroke-dasharray: 4 3; }
+.box.ext { fill: none; stroke: var(--t4); stroke-dasharray: 4 3; }
+.group { fill: none; stroke: var(--l3); stroke-dasharray: 4 3; }
+.screen { fill: var(--card); stroke: var(--l4); }
+.blk { fill: var(--l2); }
+.edge { fill: none; stroke: var(--t3); stroke-width: 1.4; }
+.edge.hot { stroke: var(--accent); stroke-width: 2; }
+.arrow-head { fill: var(--t3); } .arrow-head.hot { fill: var(--accent); }
+.t-title { font-size: 13px; font-weight: 600; fill: var(--t1); }
+.t-sub { font-size: 12px; fill: var(--t2); }
+.t-mono { font: 12px var(--mono); fill: var(--t2); }
+@media print {
+  body { background: none; }
+  main.sheet { margin: 0; padding: 0; border: 0; }
+  .with-toc { display: block; }
+  #toc { display: none; }
+  .card, .diagram, .mockup, .shot { break-inside: avoid; }
+  .term { text-decoration: none; }
+  .term > .def { display: inline; position: static; transform: none; max-width: none; padding: 0; border: 0; background: none; color: var(--t2); font: inherit; }
+  .term > .def::before { content: " ("; }
+  .term > .def::after { content: ")"; }
+}
+</style>
+</head>
+<body>
+<main class="sheet">
+  <header id="summary">
+    <div class="kicker"><span class="chip muted">SHOP-142</span><span>feature/login-lockout → main</span><time datetime="2026-12-04">2026-12-04</time></div>
+    <h1>Lock an account after failed logins</h1>
+    <p class="lead">Today anyone can guess a password without limit. After this change, 5 failed attempts trigger a <span class="term" tabindex="0">lock<span class="def" role="tooltip">A temporary block on signing in.</span></span> for 15 minutes. An administrator can unlock the account sooner.</p>
+    <div class="facts">
+      <div class="fact"><span class="fact-label">Role</span><span class="fact-value">Fix</span><span class="fact-note">Closes SHOP-142</span></div>
+      <div class="fact"><span class="fact-label"><span class="term" tabindex="0">Rules<span class="def" role="tooltip">Something the software must keep true.</span></span></span><span class="fact-value"><span class="dot bad" aria-hidden="true"></span> 1 violated</span><span class="fact-note">2 hold</span></div>
+      <div class="fact"><span class="fact-label">Risk</span><span class="fact-value"><span class="dot bad" aria-hidden="true"></span> High</span><span class="fact-note">A password can reach the logs</span></div>
+      <div class="fact"><span class="fact-label">Checked</span><span class="fact-value">Tests and QA pass</span><span class="fact-note">1 open finding</span></div>
+    </div>
+    <p class="callout bad">R1 is violated: with <span class="term" tabindex="0">debug logging<span class="def" role="tooltip">A log level that records extra detail for troubleshooting.</span></span>, a failed login writes the typed password to the log (section 3).</p>
+    <p class="callout warn">Before merging: 2 review fixes are not committed yet (section 9).</p>
+  </header>
+  <div class="layout with-toc">
+    <!-- full only -->
+    <nav id="toc" aria-label="Contents">
+      <div class="toc-title">Contents</div>
+      <ol>
+        <li><a href="#why"><span class="num">1</span>Why this change?</a></li>
+        <li><a href="#what"><span class="num">2</span>What changes for people?</a></li>
+        <li><a href="#rules"><span class="num">3</span>Which rules must always hold?</a></li>
+        <li><a href="#policies"><span class="num">4</span>Which settings change these rules?</a></li>
+        <li><a href="#changes"><span class="num">5</span>What exactly was modified?</a></li>
+        <li><a href="#evidence"><span class="num">6</span>How do we know it works?</a></li>
+        <li><a href="#risks"><span class="num">7</span>What can go wrong?</a></li>
+        <li><a href="#undo"><span class="num">8</span>How do we undo it?</a></li>
+        <li><a href="#before-merge"><span class="num">9</span>What to do before merging?</a></li>
+      </ol>
+    </nav>
+    <div class="content">
+      <!-- full only -->
+      <section id="why">
+        <div class="section-kicker">1 · Why</div>
+        <h2>Why this change?</h2>
+        <p class="answer">Someone who knows a customer's email can keep guessing their password until they get in.</p>
+        <p>A short <span class="term" tabindex="0">lock<span class="def" role="tooltip">A temporary block on signing in.</span></span> interrupts repeated guessing. Customers can try again when the lock ends.</p>
+      </section>
+      <!-- full only -->
+      <section id="what">
+        <div class="section-kicker">2 · What changes</div>
+        <h2>What changes for people?</h2>
+        <p class="answer">Customers get five tries before they have to wait. An administrator can let a customer back in sooner.</p>
+        <figure class="diagram">
+          <svg viewBox="0 0 760 236" width="100%" role="img" aria-label="Before and after: the new login check counts failed attempts.">
+            <defs>
+              <marker id="arrow-what" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow-head" d="M0 0 L8 4 L0 8 Z"/></marker>
+              <marker id="arrow-what-hot" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow-head hot" d="M0 0 L8 4 L0 8 Z"/></marker>
+            </defs>
+            <rect class="lane" x="8" y="8" width="744" height="100"/>
+            <text class="lane-label" x="20" y="30">BEFORE</text>
+            <rect class="box" x="20" y="42" width="218" height="50" rx="8"/>
+            <rect class="box" x="270" y="42" width="218" height="50" rx="8"/>
+            <rect class="box" x="520" y="42" width="218" height="50" rx="8"/>
+            <path class="edge" d="M238 67 H267" marker-end="url(#arrow-what)"/>
+            <path class="edge" d="M488 67 H517" marker-end="url(#arrow-what)"/>
+            <text class="t-title" x="129" y="63" text-anchor="middle">Login form</text>
+            <text class="t-sub" x="129" y="80" text-anchor="middle">Enter credentials</text>
+            <text class="t-title" x="379" y="63" text-anchor="middle">Check password</text>
+            <text class="t-sub" x="379" y="80" text-anchor="middle">No attempt limit</text>
+            <text class="t-title" x="629" y="63" text-anchor="middle">Signed in</text>
+            <text class="t-sub" x="629" y="80" text-anchor="middle">Or try again</text>
+            <rect class="lane" x="8" y="124" width="744" height="100"/>
+            <text class="lane-label" x="20" y="146">AFTER</text>
+            <rect class="box" x="20" y="158" width="166" height="50" rx="8"/>
+            <rect class="box" x="204" y="158" width="166" height="50" rx="8"/>
+            <rect class="box new" x="388" y="158" width="166" height="50" rx="8"/>
+            <rect class="box" x="572" y="158" width="166" height="50" rx="8"/>
+            <path class="edge" d="M186 183 H201" marker-end="url(#arrow-what)"/>
+            <path class="edge hot" d="M370 183 H385" marker-end="url(#arrow-what-hot)"/>
+            <path class="edge hot" d="M554 183 H569" marker-end="url(#arrow-what-hot)"/>
+            <text class="t-title" x="103" y="179" text-anchor="middle">Login form</text>
+            <text class="t-sub" x="103" y="196" text-anchor="middle">Enter credentials</text>
+            <text class="t-title" x="287" y="179" text-anchor="middle">Check password</text>
+            <text class="t-sub" x="287" y="196" text-anchor="middle">Try again below 5</text>
+            <text class="t-title" x="471" y="179" text-anchor="middle">Count failures</text>
+            <text class="t-sub" x="471" y="196" text-anchor="middle">New: lock at 5</text>
+            <text class="t-title" x="655" y="179" text-anchor="middle">Signed in</text>
+            <text class="t-sub" x="655" y="196" text-anchor="middle">Or locked for 15 min</text>
+          </svg>
+          <figcaption>After five wrong passwords in a row, the account pauses new login attempts.</figcaption>
+        </figure>
+        <table class="cmp">
+          <thead><tr><th>Situation</th><th>Before</th><th>After</th></tr></thead>
+          <tbody>
+            <tr><td>5 wrong passwords in a row</td><td>Can keep guessing</td><td class="after">Account locked for 15 min</td></tr>
+            <tr><td>Customer with a <span class="term" tabindex="0">lock<span class="def" role="tooltip">A temporary block on signing in.</span></span></td><td>—</td><td class="after">Sees when the lock ends</td></tr>
+            <tr><td>Administrator</td><td>No tool</td><td class="after">Unlocks the account in the <span class="term" tabindex="0">admin panel<span class="def" role="tooltip">The page staff use to manage customer accounts.</span></span></td></tr>
+          </tbody>
+        </table>
+      </section>
+      <section id="rules">
+        <div class="section-kicker">3 · Rules</div>
+        <h2>Which rules must always hold?</h2>
+        <p class="answer">One <span class="term" tabindex="0">rule<span class="def" role="tooltip">Something the software must keep true.</span></span> is broken: a failed login logs the password at <code>DEBUG</code>. The <span class="term" tabindex="0">lock<span class="def" role="tooltip">A temporary block on signing in.</span></span> and the administrator's unlock work as tested.</p>
+        <div class="verdicts"><span class="chip bad">1 violated</span><span class="chip ok">2 hold</span></div>
+        <article class="rule card" data-status="kept" data-verdict="violated" data-origin="change">
+          <div class="rule-head"><span class="chip bad">Violated</span><span class="chip muted">Unchanged · code touched</span><span class="rule-id">R1</span></div>
+          <p class="rule-text">A password never reaches the logs.</p>
+          <dl class="rule-facts">
+            <dt>Evidence</dt><dd class="evidence">SEC-001 (verified, open): with <span class="term" tabindex="0">debug logging<span class="def" role="tooltip">A log level that records extra detail for troubleshooting.</span></span> (<code>LOG_LEVEL = DEBUG</code>), the new failed-login message in <code>shop/login.py:58</code> includes the typed password. <code>test_password_never_logged</code> passes but runs only at the default <code>INFO</code> level.</dd>
+            <dt>Why it's here</dt><dd>The change adds a log message for failed logins.</dd>
+            <dt>Guarded by</dt><dd><code>redact_password()</code> and <code>test_password_never_logged</code> (INFO only)</dd>
+            <dt>Depends on</dt><dd><code>LOG_LEVEL</code></dd>
+          </dl>
+        </article>
+        <article class="rule card" data-status="changed" data-verdict="holds">
+          <div class="rule-head"><span class="chip ok">Holds</span><span class="chip muted">Changed</span><span class="rule-id">R2</span></div>
+          <p class="rule-text">After 5 failed attempts the account locks for 15 minutes.</p>
+          <dl class="rule-facts">
+            <dt>Evidence</dt><dd class="evidence"><code>test_locks_after_max_attempts</code> passed (Verification line), and the QA lock scenario passed.</dd>
+            <dt>Before</dt><dd>There was no limit.</dd>
+            <dt>Guarded by</dt><dd><code>LoginGuard.check()</code> and <code>test_locks_after_max_attempts</code></dd>
+            <dt>Depends on</dt><dd><code>LOGIN_MAX_ATTEMPTS</code>, <code>LOCKOUT_MINUTES</code></dd>
+          </dl>
+          <details><summary>Where the lock starts</summary><p><code>LoginGuard.check()</code> starts the lock when the fifth consecutive failure is recorded.</p></details>
+        </article>
+        <article class="rule card" data-status="new" data-verdict="holds">
+          <div class="rule-head"><span class="chip ok">Holds</span><span class="chip muted">New</span><span class="rule-id">R3</span></div>
+          <p class="rule-text">An administrator can unlock any locked account.</p>
+          <dl class="rule-facts">
+            <dt>Evidence</dt><dd class="evidence"><code>test_admin_unlocks</code> passed, and the QA unlock scenario passed.</dd>
+            <dt>Guarded by</dt><dd><code>POST /admin/users/{id}/unlock</code> and <code>test_admin_unlocks</code></dd>
+            <dt>Depends on</dt><dd>Role <code>admin</code></dd>
+          </dl>
+        </article>
+      </section>
+      <section id="policies">
+        <div class="section-kicker">4 · Settings</div>
+        <h2>Which settings change these rules?</h2>
+        <p class="answer"><span class="term" tabindex="0">Debug logging<span class="def" role="tooltip">A log level that records extra detail for troubleshooting.</span></span> exposes the typed password. An operator can also turn the <span class="term" tabindex="0">lock<span class="def" role="tooltip">A temporary block on signing in.</span></span> off or make it shorter.</p>
+        <table class="policy-matrix">
+          <thead><tr><th><span class="term" tabindex="0">Setting<span class="def" role="tooltip">A value an operator can change without rewriting the software.</span></span> value</th><th>R1 No passwords</th><th>R2 Lock</th><th>R3 Unlock</th></tr></thead>
+          <tbody>
+            <tr><td class="setting"><code>LOGIN_MAX_ATTEMPTS = 5</code> <span class="where">Login settings · default</span></td><td><span class="na">—</span></td><td><span class="chip ok">holds</span></td><td><span class="na">—</span></td></tr>
+            <tr><td class="setting"><code>LOGIN_MAX_ATTEMPTS = 0</code> <span class="where">Login settings</span></td><td><span class="na">—</span></td><td><span class="chip bad">off</span></td><td><span class="na">—</span></td></tr>
+            <tr><td class="setting"><code>LOCKOUT_MINUTES = 1</code> <span class="where">Login settings · default is 15</span></td><td><span class="na">—</span></td><td><span class="chip warn">weaker</span></td><td><span class="na">—</span></td></tr>
+            <tr><td class="setting">Role <code>admin</code> granted <span class="where"><span class="term" tabindex="0">Admin panel<span class="def" role="tooltip">The page staff use to manage customer accounts.</span></span> · customers do not have this role</span></td><td><span class="na">—</span></td><td><span class="na">—</span></td><td><span class="chip ok">holds</span></td></tr>
+            <tr><td class="setting"><code>LOG_LEVEL = INFO</code> <span class="where">Logging settings · default</span></td><td><span class="chip ok">holds</span></td><td><span class="na">—</span></td><td><span class="na">—</span></td></tr>
+            <tr><td class="setting"><code>LOG_LEVEL = DEBUG</code> <span class="where">Logging settings</span></td><td><span class="chip bad">off</span></td><td><span class="na">—</span></td><td><span class="na">—</span></td></tr>
+          </tbody>
+        </table>
+        <ul class="notes">
+          <li>R1 off: at <code>DEBUG</code>, a failed login logs the typed password (SEC-001).</li>
+          <li>R2 off: setting <code>LOGIN_MAX_ATTEMPTS</code> to zero lets people keep guessing without a pause.</li>
+          <li>R2 weaker: setting <code>LOCKOUT_MINUTES</code> to one lets people start guessing again after a minute.</li>
+        </ul>
+        <details><summary>Where the settings take effect</summary>
+          <p><code>LoginGuard.check()</code> treats zero as no limit and reads the lock duration from <code>LOCKOUT_MINUTES</code>. The unlock handler checks the administrator role. The default <code>INFO</code> level leaves out the password, but the new message at <code>DEBUG</code> includes it.</p>
+        </details>
+      </section>
+      <section id="changes">
+        <div class="section-kicker">5 · Changes</div>
+        <h2>What exactly was modified?</h2>
+        <p class="answer">The login form now tells a customer when to try again, and the <span class="term" tabindex="0">admin panel<span class="def" role="tooltip">The page staff use to manage customer accounts.</span></span> has an unlock button.</p>
+        <article class="change card">
+          <h3>Login checks</h3>
+          <p>Customers used to see the same message for every wrong password. Now a locked customer sees when they can try again.</p>
+          <p class="who">Customers see the change after five failed attempts.</p>
+          <figure class="mockup">
+            <svg viewBox="0 0 760 224" width="100%" role="img" aria-label="Mockup: the login form before and after, with the new lock message.">
+              <text class="lane-label" x="8" y="18">BEFORE</text>
+              <rect class="screen" x="8" y="28" width="360" height="190" rx="8"/>
+              <text class="t-title" x="32" y="58">Sign in</text>
+              <rect class="blk" x="32" y="72" width="312" height="28" rx="4"/>
+              <text class="t-sub" x="42" y="90">anna@example.com</text>
+              <rect class="blk" x="32" y="108" width="312" height="28" rx="4"/>
+              <text class="t-sub" x="42" y="126">••••••••</text>
+              <rect class="box" x="32" y="144" width="312" height="26" rx="6"/>
+              <text class="t-sub" x="44" y="161">Wrong email or password.</text>
+              <rect class="blk" x="32" y="180" width="96" height="26" rx="6"/>
+              <text class="t-sub" x="80" y="197" text-anchor="middle">Sign in</text>
+              <text class="lane-label" x="392" y="18">AFTER</text>
+              <rect class="screen" x="392" y="28" width="360" height="190" rx="8"/>
+              <text class="t-title" x="416" y="58">Sign in</text>
+              <rect class="blk" x="416" y="72" width="312" height="28" rx="4"/>
+              <text class="t-sub" x="426" y="90">anna@example.com</text>
+              <rect class="blk" x="416" y="108" width="312" height="28" rx="4"/>
+              <text class="t-sub" x="426" y="126">••••••••</text>
+              <rect class="box changed" x="416" y="144" width="312" height="26" rx="6"/>
+              <text class="t-sub" x="428" y="161">Too many attempts. Try again at 14:35.</text>
+              <rect class="blk" x="416" y="180" width="96" height="26" rx="6"/>
+              <text class="t-sub" x="464" y="197" text-anchor="middle">Sign in</text>
+            </svg>
+            <figcaption>Mockup of the login form after five wrong passwords in a row: the message now says when the customer can try again.</figcaption>
+          </figure>
+          <details><summary>Login files and code</summary>
+            <table class="files">
+              <thead><tr><th>Path</th><th>Status</th><th>+</th><th>−</th></tr></thead>
+              <tbody><tr><td><code>shop/login.py</code></td><td>M</td><td>34</td><td>5</td></tr><tr><td><code>tests/test_login.py</code></td><td>M</td><td>42</td><td>0</td></tr></tbody>
+            </table>
+            <pre><code>if max_attempts and failures &gt;= max_attempts:
+    account.lock_for(lockout_minutes)</code></pre>
+          </details>
+        </article>
+        <article class="change card">
+          <h3>Admin panel</h3>
+          <p>Administrators used to have no way to unlock an account. They can now remove the <span class="term" tabindex="0">lock<span class="def" role="tooltip">A temporary block on signing in.</span></span> from the customer's account page.</p>
+          <p class="who">Administrators can help a customer without waiting for the lock to expire.</p>
+          <details><summary>Admin files and code</summary>
+            <table class="files">
+              <thead><tr><th>Path</th><th>Status</th><th>+</th><th>−</th></tr></thead>
+              <tbody><tr><td><code>shop/admin.py</code></td><td>M</td><td>18</td><td>0</td></tr><tr><td><code>tests/test_admin.py</code></td><td>M</td><td>19</td><td>0</td></tr></tbody>
+            </table>
+            <pre><code>require_role("admin")
+account.clear_lock()</code></pre>
+          </details>
+        </article>
+        <details><summary>All changed files (4)</summary>
+          <table class="files">
+            <thead><tr><th>Area</th><th>Files</th><th>+</th><th>−</th></tr></thead>
+            <tbody><tr><td>Code</td><td>2</td><td>52</td><td>5</td></tr><tr><td>Tests</td><td>2</td><td>61</td><td>0</td></tr></tbody>
+            <tfoot><tr><td>Total</td><td>4</td><td>113</td><td>5</td></tr></tfoot>
+          </table>
+          <p>3 review artifacts omitted.</p>
+        </details>
+      </section>
+      <section id="evidence">
+        <div class="section-kicker">6 · Evidence</div>
+        <h2>How do we know it works?</h2>
+        <p class="answer">Tests and QA confirmed the <span class="term" tabindex="0">lock<span class="def" role="tooltip">A temporary block on signing in.</span></span> and the administrator's unlock. The password test passed at <code>INFO</code>, but review found a leak at <code>DEBUG</code>.</p>
+        <table class="evidence">
+          <thead><tr><th>Check</th><th>What it proves</th><th>Result</th></tr></thead>
+          <tbody>
+            <tr><td><code>test_locks_after_max_attempts</code></td><td>R2 · The fifth failure locks the account</td><td><span class="chip ok">Pass</span></td></tr>
+            <tr><td><code>test_admin_unlocks</code></td><td>R3 · An admin can unlock</td><td><span class="chip ok">Pass</span></td></tr>
+            <tr><td><code>test_password_never_logged</code></td><td>R1 · Only at the default INFO level</td><td><span class="chip warn">Pass at INFO</span></td></tr>
+            <tr><td>Hands-on check (QA)</td><td>R2, R3 · The account locks, and login works again after unlock</td><td><span class="chip ok">Pass</span></td></tr>
+            <tr><td>Code review</td><td>R1 · SEC-001 is open; two other findings are fixed in the working copy</td><td><span class="chip bad">1 open finding</span></td></tr>
+          </tbody>
+        </table>
+        <p>Not checked: whether customer support gets more calls after the change.</p>
+        <details><summary>Raw verification lines</summary><pre class="raw">Verification: login and admin tests — 18 passed
+QA: passed (login, lock, admin unlock, login again)
+Review fixes: uncommitted (2 fixed, 1 open)</pre></details>
+      </section>
+      <section id="risks">
+        <div class="section-kicker">7 · Risks</div>
+        <h2>What can go wrong?</h2>
+        <p class="answer"><span class="term" tabindex="0">Debug logging<span class="def" role="tooltip">A log level that records extra detail for troubleshooting.</span></span> exposes passwords and must be fixed before merge. The <span class="term" tabindex="0">lock<span class="def" role="tooltip">A temporary block on signing in.</span></span> can be switched off, and two review fixes still need to be committed.</p>
+        <article class="risk card"><span class="chip bad">High</span><p>R1 is violated (SEC-001): at <code>DEBUG</code>, a failed login logs the typed password.</p><p class="action">Remove the password from the new log message in <code>shop/login.py:58</code> and run <code>test_password_never_logged</code> at <code>DEBUG</code> too.</p></article>
+        <article class="risk card"><span class="chip warn">Medium</span><p><code>LOGIN_MAX_ATTEMPTS = 0</code> silently switches the lock off (R2).</p><p class="action">Confirm the value is 5 before release.</p></article>
+        <article class="risk card"><span class="chip warn">Medium</span><p>2 review fixes are not committed. A merge now could leave them out.</p><p class="action">Commit both fixes and rerun the login and admin tests.</p></article>
+        <article class="risk card"><span class="chip muted">Low</span><p>Anyone who knows a customer's email can lock that account on purpose for 15 minutes (R2).</p><p class="action">Tell support how to verify the customer and unlock the account.</p></article>
+      </section>
+      <section id="undo">
+        <div class="section-kicker">8 · Undo</div>
+        <h2>How do we undo it?</h2>
+        <p class="answer">Remove active <span class="term" tabindex="0">locks<span class="def" role="tooltip">A temporary block on signing in.</span></span> before rolling back so customers do not have to wait to sign in again.</p>
+        <ol class="steps">
+          <li>Temporarily set <code>LOGIN_MAX_ATTEMPTS = 0</code> to stop new locks.</li>
+          <li>Clear active locks in the <span class="term" tabindex="0">admin panel<span class="def" role="tooltip">The page staff use to manage customer accounts.</span></span>.</li>
+          <li>Revert the merge with <code>git revert -m 1 &lt;merge-sha&gt;</code> and redeploy.</li>
+        </ol>
+      </section>
+      <!-- full only -->
+      <section id="before-merge">
+        <div class="section-kicker">9 · Before merge</div>
+        <h2>What to do before merging?</h2>
+        <p class="answer">Fix SEC-001, commit the two review fixes, and check the <span class="term" tabindex="0">settings<span class="def" role="tooltip">A value an operator can change without rewriting the software.</span></span> in the deployment environment.</p>
+        <ul class="checklist">
+          <li>Fix SEC-001 so a failed login never logs the password, also at <code>DEBUG</code>.</li>
+          <li>Commit the two review fixes.</li>
+          <li>Run the login and admin tests once more.</li>
+          <li>Confirm that <code>LOGIN_MAX_ATTEMPTS</code> is 5 and <code>LOCKOUT_MINUTES</code> is 15.</li>
+        </ul>
+      </section>
+    </div>
+  </div>
+  <footer id="sources">Illustrative SHOP-142 sources: commits <code>5c114ab</code> and <code>df120ae</code>, plan <code>docs/plans/shop-142.md</code>, QA and review reports, <code>shop/login.py</code> and <code>shop/admin.py</code>. No inputs rejected.</footer>
+</main>
+</body>
+</html>
