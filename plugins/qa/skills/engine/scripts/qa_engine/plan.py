@@ -8,12 +8,16 @@ User gaps carry ``name``, ``token``, and ``reason``; other gaps carry config nam
 from __future__ import annotations
 
 from collections.abc import Iterable
+from collections.abc import Iterator
 from dataclasses import dataclass
 from dataclasses import field
+import hashlib
+import json
 from pathlib import Path
 import re
 
 from av_config.errors import ConfigError
+from av_config.files import atomic_write
 from av_config.origins import Origin
 from av_config.origins import is_loopback
 from av_config.origins import parse_origin
@@ -28,7 +32,6 @@ from qa_engine.models import Run
 from qa_engine.models import StateStop
 
 SCENARIO = re.compile(r"^###[ \t]+((FE|BE|DESKTOP)-\d{2,})(?=[ \t:]|$)[ \t]*:?[ \t]*(.*)$", re.MULTILINE)
-BLOCK_BOUNDARY = re.compile(r"^#{1,3}[ \t]+.*$|^[ \t]*(?P<fence>`{3,}|~{3,})(?P<info>.*)$", re.MULTILINE)
 FIELD = re.compile(r"^(?:-[ \t]*)?\*\*([^*\n]+?):\*\*[ \t]*(.*)$", re.MULTILINE)
 TOKEN = re.compile(r"\$\{(QA_[A-Z0-9_]+)\}|\$(QA_[A-Z0-9_]+)(?![A-Za-z0-9_])")
 URL = re.compile(r"https?://[^\s`\"'<>]+", re.IGNORECASE)
@@ -43,6 +46,19 @@ USER_TOKEN = re.compile(r"(.+?)_(EMAIL|PASSWORD|ID)\Z")
 ENGINE_TOKENS = frozenset({"TAG", "NEW_PASSWORD"})
 USER_LINE = re.compile(r"^[ \t]*[-*][ \t]+([a-z][a-z0-9_]*)[ \t]*:[ \t]*(existing|registered)\b", re.MULTILINE)
 RELATIVE_PATH = re.compile(r"(?<![A-Za-z0-9_:/])/(?!/)[A-Za-z0-9_{?]")
+RECORDED_REVIEW_STATES = ("approved", "open", "blocked", "unreviewed")
+REVIEW_STATES = ("draft", *RECORDED_REVIEW_STATES)
+# Source matching also runs on unnormalized text so review writes preserve line endings.
+_LINE_START = r"(?:\A|(?<=\n)|(?<=\r)(?!\n))"
+_LINE_BREAK = re.compile(r"\r\n?|\n")
+_SOURCE_BOUNDARY = re.compile(rf"{_LINE_START}#{{1,2}}\s+")
+OPEN_ITEMS_HEADING = "## Open coverage items"
+OPEN_ITEMS_INTRO = "Concerns the last plan review left open, with the planner's decision on each. Testers do not run this section."
+OPEN_ITEM_DECISIONS = ("accepted", "declined", "undecided")
+_OPEN_ITEM_KEYS = frozenset({"location", "issue", "fix", "decision", "note"})
+_PLAN_LINE = re.compile(
+    rf"{_LINE_START}(?:#{{1,3}}[ \t]+[^\r\n]*|[ \t]*(?P<fence>`{{3,}}|~{{3,}})(?P<info>[^\r\n]*))"
+)
 
 
 @dataclass
@@ -102,6 +118,8 @@ class Plan:
     head: str | None
     scenarios: list[Scenario]
     users: dict[str, str] = field(default_factory=dict)
+    review: str | None = None
+    open_items: list[str] = field(default_factory=list)
 
     @property
     def sections(self) -> dict[str, list[str]]:
@@ -157,16 +175,176 @@ def _edges(text: str) -> list[Assertion]:
     ]
 
 
-def _source(text: str) -> tuple[str | None, str | None]:
-    section = re.search(r"^##[ \t]+Source[ \t]*$", text, re.MULTILINE | re.IGNORECASE)
+def _source_span(text: str) -> tuple[int, int] | None:
+    section = re.search(rf"{_LINE_START}##[ \t]+Source[ \t]*(?=[\r\n]|\Z)", text, re.IGNORECASE)
     if section is None:
-        return None, None
-    following = re.search(r"^#{1,2}\s+", text[section.end():], re.MULTILINE)
-    source = text[section.end():section.end() + following.start() if following else len(text)]
+        return None
+
+    start = section.end()
+    following = _SOURCE_BOUNDARY.search(text, start)
+    return start, following.start() if following else len(text)
+
+
+def _source(text: str) -> dict[str, str]:
+    span = _source_span(text)
+    if span is None:
+        return {}
+
+    start, end = span
     metadata: dict[str, str] = {}
-    for match in re.finditer(r"^[ \t]*(?:-[ \t]*)?(?:\*\*)?(Branch|Head):(?:\*\*)?[ \t]*(.*)$", source, re.MULTILINE | re.IGNORECASE):
+    pattern = rf"{_LINE_START}[ \t]*(?:-[ \t]*)?(?:\*\*)?(Branch|Head|Review):(?:\*\*)?[ \t]*([^\r\n]*)"
+    for match in re.finditer(pattern, text[start:end], re.IGNORECASE):
         metadata[match.group(1).lower()] = match.group(2).strip().strip("`")
-    return metadata.get("branch"), metadata.get("head")
+
+    return metadata
+
+
+def _review_state(metadata: dict[str, str]) -> str | None:
+    review = metadata.get("review", "").lower()
+    return review if review in REVIEW_STATES else None
+
+
+def _read_plan(path: Path) -> tuple[bytes, str]:
+    try:
+        data = path.read_bytes()
+        return data, data.decode("utf-8")
+    except (OSError, UnicodeError) as error:
+        raise ConfigError("plan is not readable") from error
+
+
+def plan_identity(repo: Path, path: Path) -> dict[str, str]:
+    """Return the plan's display path, exact-byte hash, and recorded review state."""
+
+    data, text = _read_plan(path)
+    return {
+        "plan": display_path(repo.resolve(), path.resolve()),
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "review": _review_state(_source(text)) or "none",
+    }
+
+
+def read_open_items(path: Path) -> list[dict[str, str]]:
+    """Read and validate the JSON items supplied to plan review."""
+
+    try:
+        items = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError) as error:
+        raise ConfigError("open items file is not readable JSON") from error
+
+    if not isinstance(items, list) or any(
+        not isinstance(item, dict)
+        or item.keys() != _OPEN_ITEM_KEYS
+        or not all(isinstance(value, str) for value in item.values())
+        or item["decision"] not in OPEN_ITEM_DECISIONS
+        or not item["location"].strip()
+        or not item["issue"].strip()
+        for item in items
+    ):
+        raise ConfigError(
+            "open items must be a JSON array of objects with exactly location, issue, fix, decision and note strings; "
+            "decision is accepted, declined or undecided"
+        )
+
+    return items
+
+
+def _flat(value: str) -> str:
+    return " ".join(value.split())
+
+
+def _open_item_line(item: dict[str, str]) -> str:
+    line = f"- [{item['decision']}] {_flat(item['location'])}: {_flat(item['issue'])}"
+    if fix := _flat(item["fix"]):
+        line += f" Fix: {fix}"
+    if note := _flat(item["note"]):
+        line += f" — {note}"
+    return line
+
+
+def _unfenced_headings(text: str) -> Iterator[re.Match[str]]:
+    fence: str | None = None
+    for match in _PLAN_LINE.finditer(text):
+        marker = match.group("fence")
+        if marker:
+            if fence is None:
+                fence = marker
+            elif marker[0] == fence[0] and len(marker) >= len(fence) and not match.group("info").strip():
+                fence = None
+        elif fence is None:
+            yield match
+
+
+def _open_items_span(text: str) -> tuple[int, int, int] | None:
+    headings = _unfenced_headings(text)
+    for heading in headings:
+        if heading.group().rstrip(" \t") == OPEN_ITEMS_HEADING:
+            following = next(headings, None)
+            end = following.start() if following is not None else len(text)
+            return heading.start(), heading.end(), end
+    return None
+
+
+def _replace_open_items(text: str, items: list[dict[str, str]]) -> str:
+    """Drop any Open coverage items section, then append one for ``items``."""
+
+    line_break = _LINE_BREAK.search(text)
+    newline = line_break.group() if line_break else "\n"
+    span = _open_items_span(text)
+    if span is not None:
+        start, _, end = span
+        before = text[:start]
+        text = before + text[end:] if end < len(text) else before.rstrip("\r\n") + newline
+
+    if not items:
+        return text
+
+    lines = [OPEN_ITEMS_HEADING, "", OPEN_ITEMS_INTRO, "", *(_open_item_line(item) for item in items)]
+    return text.rstrip("\r\n") + newline * 2 + newline.join(lines) + newline
+
+
+def _open_items(text: str) -> list[str]:
+    span = _open_items_span(text)
+    if span is None:
+        return []
+
+    _, start, end = span
+    return [line.rstrip() for line in text[start:end].split("\n") if line.startswith("- ")]
+
+
+def record_review(
+    repo: Path, path: Path, state: str, open_items: list[dict[str, str]] | None = None,
+) -> dict[str, str]:
+    """Record a review outcome and the plan's open coverage items without rewriting line endings, then return the plan identity."""
+
+    if state not in RECORDED_REVIEW_STATES:
+        raise ConfigError("review state must be approved, open, blocked or unreviewed")
+    if open_items and state != "open":
+        raise ConfigError("open items need review state open")
+
+    try:
+        path = path.resolve(strict=True)
+    except (OSError, RuntimeError) as error:  # Python 3.11–3.12 raise RuntimeError for symlink loops.
+        raise ConfigError("plan is not readable") from error
+
+    _, text = _read_plan(path)
+    span = _source_span(text)
+    if span is None:
+        raise ConfigError("plan has no Source section")
+
+    start, end = span
+    source = text[start:end]
+    line = f"- Review: {state}"
+    pattern = rf"{_LINE_START}[ \t]*(?:-[ \t]*)?(?:\*\*)?Review:(?:\*\*)?[^\r\n]*"
+    updated, count = re.subn(pattern, lambda _: line, source, flags=re.IGNORECASE)
+    if not count:
+        head = re.search(rf"{_LINE_START}[ \t]*(?:-[ \t]*)?(?:\*\*)?Head:[^\r\n]*", source, re.IGNORECASE)
+        index = head.end() if head else 0
+        line_break = _LINE_BREAK.match(source, index) or _LINE_BREAK.match(source)
+        newline = line_break.group() if line_break else "\n"
+        updated = f"{source[:index]}{newline}{line}{source[index:]}"
+
+    atomic_write(path, _replace_open_items(f"{text[:start]}{updated}{text[end:]}", open_items or []).encode("utf-8"))
+    return plan_identity(repo, path)
 
 
 def _users_section(text: str) -> dict[str, str]:
@@ -221,30 +399,21 @@ def parse_plan(path: Path) -> Plan:
     Raises ConfigError for an unreadable plan. Payloads remain in memory for
     engine consumers; check_plan does not expose them in its JSON report.
     """
-    try:
-        text = path.read_text()
-    except (OSError, UnicodeError) as error:
-        raise ConfigError("plan is not readable") from error
-    branch, head = _source(text)
+    _, text = _read_plan(path)
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    source = _source(text)
     scenarios: list[Scenario] = []
     start: re.Match[str] | None = None
-    fence: str | None = None
-    for match in BLOCK_BOUNDARY.finditer(text):
-        marker = match.group("fence")
-        if marker:
-            if fence is None:
-                fence = marker
-            elif marker[0] == fence[0] and len(marker) >= len(fence) and not match.group("info").strip():
-                fence = None
-            continue
-        if fence is not None:
-            continue
+    for match in _unfenced_headings(text):
         if start is not None:
             scenarios.append(_scenario(start, text[start.start():match.start()].rstrip()))
         start = SCENARIO.match(text, match.start())
     if start is not None:
         scenarios.append(_scenario(start, text[start.start():].rstrip()))
-    return Plan(path, branch, head, scenarios, _users_section(text))
+    return Plan(
+        path, source.get("branch"), source.get("head"), scenarios, _users_section(text), _review_state(source),
+        _open_items(text),
+    )
 
 
 def resolve_plan(repo: Path, argument: str = "") -> dict[str, object]:

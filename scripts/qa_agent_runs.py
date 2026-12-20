@@ -401,7 +401,7 @@ def parse_run(path: Path, long_turn_tokens: int, suffix_map: dict[str, str]) -> 
     cwd = session.get("cwd")
     task = init.get("task") or ""
     agent = init.get("agent")
-    mode_match = re.search(r"^Mode: (draft|revise)$", task, re.M)
+    mode_match = re.search(r"^Mode: (draft|revise|decide)$", task, re.M)
     round_match = re.search(r"^Round: (\d+) of 3$", task, re.M)
     plan_match = re.search(r"^Plan: (.+)$", task, re.M)
     mapping = token_map(entries, cwd)

@@ -40,6 +40,7 @@ from qa_engine.common import report_fields
 from qa_engine.common import report_header
 from qa_engine.config import Config
 from qa_engine.config import STORE_NAMES
+from qa_engine.plan import OPEN_ITEMS_HEADING
 from qa_engine.plan import Plan
 from qa_engine.plan import user_token
 from qa_engine.plan import run_plan
@@ -340,6 +341,8 @@ def render_report(run: Run, issues: Path, *, final: bool = False) -> JSON:
     gaps = _gaps(run)
     if gaps:
         lines.extend(["", "## Setup gaps", *gaps])
+    if plan.open_items:
+        lines.extend(["", OPEN_ITEMS_HEADING, *plan.open_items])
     lines.extend(["", "## Issues Found", ""])
     for block in blocks.values():
         lines.extend([block, ""])

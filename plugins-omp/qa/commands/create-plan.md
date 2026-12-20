@@ -21,7 +21,7 @@ argument-hint: "[change-source]"
 
 # QA Test Plan Generator
 
-You coordinate QA test-plan authoring through the shared `qa:plan-authoring` skill, also used by `/qa:run`. The `qa:test-planner` agent analyzes the changes and writes the plan; the `qa:test-plan-reviewer` agent checks it against the repository, and the planner resolves what the review finds. Never write or edit the plan yourself: a finding the planner does not resolve stays open and goes to the user. This command authors and reviews only; it never bootstraps config or executes tests.
+You coordinate QA test-plan authoring through the shared `qa:plan-authoring` skill, also used by `/qa:run`. The `qa:test-planner` agent analyzes the changes and writes the plan; the `qa:test-plan-reviewer` agent checks it against the repository, and the planner resolves what a review with blockers finds; after a review without blockers it records a decision on each concern, and the concerns stay open in the plan. Never write or edit the plan yourself: a finding the planner does not resolve stays open and goes to the user. This command authors and reviews only; it never bootstraps config or executes tests.
 
 ## Arguments
 
@@ -63,7 +63,7 @@ An engine/version/I/O error without a recognized config state is not a missing c
 
 ### Step 3: Author and Review Through the Shared Skill
 
-Load `qa:plan-authoring` with the user's argument verbatim (or `(empty)`), the `config` JSON and the three progress tasks. Follow its Steps 2-4: engine tool detection, desktop driver detection and the browser probe, planner draft and at most three reviewer/revision rounds. It sends the same safe `Config:` projection of `targets`, `desktop`, `defaults`, `users`, `values` and `stores` to both agents in every round.
+Load `qa:plan-authoring` with the user's argument verbatim (or `(empty)`), the `config` JSON and the three progress tasks. Follow its Steps 2-5: engine tool detection, desktop driver detection and the browser probe, planner draft, at most three review rounds, of which only a blocker starts another, and recording the review outcome in the plan (Step 5). It sends the same safe `Config:` projection of `targets`, `desktop`, `defaults`, `users`, `values` and `stores` to both agents in every round.
 
 Consume its return contract: `plan`, `review` outcome and `open_findings`, plus optional nits and declined findings. On `{"error": ...}`, stop with `Test plan generation failed: <reason>`; do not propose running a nonexistent plan. Never duplicate the skill's detection, drafting or review logic in this command.
 
@@ -71,17 +71,19 @@ Consume its return contract: `plan`, `review` outcome and `open_findings`, plus 
 
 Display:
 
-Use the returned `plan`, `review`, `open_findings`, `nits` and `declined_findings` for this display. Select the review line from `review.outcome`: `approved`, `open` or `unreviewed`; include `review.reason` when present. Do not turn exhausted rounds or a declined finding into approval.
+Use the returned `plan`, `review`, `open_findings`, `nits` and `declined_findings` for this display. Select the review line from `review.outcome`: `approved`; `open` with no blocker in `open_findings`; `open` with a blocker; or `unreviewed`. Include `review.reason` when present. Do not turn exhausted rounds, open concerns or a declined finding into approval.
 
 > **Test plan saved to `<plan>`.**
 >
 > Plan review: <exactly one of the following>
 > - approved in round <n> of 3.
+> - no blocker in round <n> of 3; <k> concern(s) stay open under `## Open coverage items` in the plan:
+>   - [<decision>] <location>: <issue> Fix: <fix> — <note>
 > - <k> blocker(s) or concern(s) still open after round <n> — check them before running the plan:
 >   - [<severity>] <location>: <issue> Fix: <fix>
 > - could not run (<reason>); the plan is unreviewed.
 >
-> <only if the approving round reported nits> Optional nits (not applied):
+> <only if the last review round reported nits> Optional nits (not applied):
 >   - <location>: <issue>
 >
 > <only if the planner declined findings> Findings the planner declined:

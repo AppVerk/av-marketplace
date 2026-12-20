@@ -351,6 +351,12 @@ class AgentRunsTest(unittest.TestCase):
         run, _ = self.parse(headers(task="Mode: revise") + [turn(1)])
         self.assertEqual(run["mode"], "revise")
 
+    def test_planner_decide_mode(self) -> None:
+        run, _ = self.parse(headers(task=f"Mode: decide\nPlan: {PLAN}\nRound: 2 of 3") + [turn(1)])
+        self.assertEqual(run["mode"], "decide")
+        self.assertEqual(run["round"], 2)
+        self.assertEqual(run["plan_path"], PLAN)
+
     def test_result_recovery_is_not_completion_classification(self) -> None:
         cases = [
             ([turn(1, [call("yield", "a", data={"plan": "a"})]),
