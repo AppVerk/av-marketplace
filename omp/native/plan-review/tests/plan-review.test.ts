@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as zod from "@oh-my-pi/omptype/zod";
@@ -40,6 +40,9 @@ const USAGE = [
 	{ input: 900, output: 40, cacheRead: 0, cacheWrite: 0, totalTokens: 940 },
 	{ input: 300, output: 150, cacheRead: 900, cacheWrite: 0, totalTokens: 1350 },
 ];
+const ASTRA = { provider: "openai-codex", model: "gpt-6-astra" };
+const FALLBACK = { provider: "anthropic", model: "claude-opus-5-5" };
+const SAVED_USAGE = USAGE.map(usage => ({ ...usage, ...ASTRA }));
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 const VERSION = JSON.parse(readFileSync(join(import.meta.dir, "..", "package.json"), "utf8")).version;
 const RECORDS_ON = "[plan-review]\nrecords = true\n";
@@ -52,7 +55,7 @@ let ctx: ExtensionContext;
 let hooks: Map<string, Hook>;
 let tool: Tool;
 let notifications: { message: string; level: string }[];
-let answers: { text: string; stdout?: string; code?: number; killed?: boolean }[];
+let answers: { text: string; stdout?: string; stderr?: string; code?: number; killed?: boolean }[];
 let reviewerCalls: number;
 let reviewerPrompts: string[];
 let duringReview: (() => void | Promise<void>) | undefined;
@@ -61,8 +64,8 @@ let seenRecords: Set<string>;
 let configHome: string;
 let python: "real" | "missing";
 
-function assistantMessage(content: unknown[], usage: unknown) {
-	return { role: "assistant", provider: "openai-codex", model: "gpt-6-astra", content, usage };
+function assistantMessage(content: unknown[], usage: unknown, identity = ASTRA) {
+	return { role: "assistant", ...identity, content, usage };
 }
 
 function reviewerStdout(text: string): string {
@@ -81,7 +84,7 @@ function reviewerStdout(text: string): string {
 function continuedStdout(text: string): string {
 	const toolTurn = assistantMessage([{ type: "toolCall", id: "read-1", name: "read", arguments: { path: "README.md" } }], USAGE[0]);
 	const toolResult = { role: "toolResult", toolCallId: "read-1", content: [] };
-	const finalTurn = assistantMessage([{ type: "thinking", thinking: "Checking the plan." }, { type: "text", text }], USAGE[1]);
+	const finalTurn = assistantMessage([{ type: "thinking", thinking: "Checking the plan." }, { type: "text", text }], USAGE[1], FALLBACK);
 	return [
 		{ type: "agent_start" },
 		{ type: "message_end", message: toolTurn },
@@ -132,8 +135,8 @@ beforeEach(() => {
 			if (options?.signal?.aborted) return { stdout: abortedStdout, stderr: "", code: -1, killed: true };
 			const answer = answers.shift();
 			if (!answer) throw new Error("Unexpected reviewer call");
-			if (answer.killed) return { stdout: "", stderr: "", code: -1, killed: true };
-			return { stdout: answer.stdout ?? reviewerStdout(answer.text), stderr: "reviewer failed", code: answer.code ?? 0, killed: false };
+			if (answer.killed) return { stdout: answer.stdout ?? "", stderr: "", code: -1, killed: true };
+			return { stdout: answer.stdout ?? reviewerStdout(answer.text), stderr: answer.stderr ?? "reviewer failed", code: answer.code ?? 0, killed: false };
 		},
 	} as unknown as ExtensionAPI);
 });
@@ -220,7 +223,7 @@ test("with records turned on, every review saves a record with the text sent to 
 			{ severity: "concern", location: "Task 1", issue: "No test covers the change.", fix: "Add a test." },
 			{ severity: "nit", location: "Summary", issue: "Wording.", fix: "" },
 		],
-		usage: USAGE,
+		usage: SAVED_USAGE,
 		proposeSha256: sha(text),
 	});
 	expect(new Date(record.startedAt).toISOString()).toBe(record.startedAt);
@@ -243,15 +246,15 @@ test("with records turned on, every review saves a record with the text sent to 
 	expect(await propose()).toBeUndefined();
 });
 
-test("a record keeps the usage of every reviewer turn, also of turns before a continuation", async () => {
+test("a record attributes reviewer turns to their own models across a fallback and continuation", async () => {
 	userConfig(RECORDS_ON);
 	answers.push({ text: "", stdout: continuedStdout('{"findings": []}') });
 	expect(await review()).toContain(`round 1 of ${MAX_ROUNDS}: approved.`);
 	expect(newRecord()).toMatchObject({
 		outcome: "approve",
-		usage: USAGE,
+		usage: [SAVED_USAGE[0], { ...USAGE[1], ...FALLBACK }],
 		answer: '{"findings": []}',
-		reviewer: "openai-codex/gpt-6-astra",
+		reviewer: `${FALLBACK.provider}/${FALLBACK.model}`,
 	});
 });
 
@@ -268,13 +271,14 @@ test("with records turned on, calls that end without a review still save one rec
 		reason: expect.stringContaining("exited with code 1: reviewer failed"),
 		reviewer: "openai-codex/gpt-6-astra",
 		answer: "",
-		usage: USAGE,
+		usage: SAVED_USAGE,
 		findings: null,
 		proposeSha256: failed.plan!.sha256,
 	});
 
 	writeFileSync(planPath, "# Feature plan\n\nRevision 2.\n");
-	answers.push({ text: "", killed: true });
+	const partial = JSON.stringify({ type: "message_end", message: assistantMessage([], USAGE[0]) });
+	answers.push({ text: "", killed: true, stdout: `${partial}\n{"type":"message_` });
 	await review();
 	const timedOut = newRecord();
 	records.push(timedOut);
@@ -284,7 +288,7 @@ test("with records turned on, calls that end without a review still save one rec
 		reason: expect.stringContaining("did not finish within 15 minutes"),
 		reviewer: null,
 		answer: null,
-		usage: null,
+		usage: [SAVED_USAGE[0]],
 	});
 
 	const text = "# Feature plan\n\nRevision 3.\n";
@@ -304,7 +308,7 @@ test("with records turned on, calls that end without a review still save one rec
 		proposeSha256: skipped.plan!.sha256,
 		reviewer: "openai-codex/gpt-6-astra",
 		answer: "partial",
-		usage: USAGE,
+		usage: SAVED_USAGE,
 		findings: null,
 	});
 
@@ -737,38 +741,117 @@ test("review progress updates immediately and every 15 seconds, then stops when 
 	expect(updates).toHaveLength(updateCount);
 });
 
-test("a review that cannot run lets that plan text through with a warning", async () => {
-	answers.push({ text: "", code: 1 });
-	expect(await review()).toContain("exited with code 1: reviewer failed");
+test("an unavailable round blocks every proposal route until the next round approves the same plan", async () => {
+	answers.push({ text: "", code: 1 }, { text: NIT_ONLY });
+	const failed = await review();
+	expect(failed).toContain("exited with code 1");
+	expect(failed).toContain("Run `plan_review feature` again");
 	expect(notifications.at(-1)?.level).toBe("warning");
-	expect(await propose()).toBeUndefined();
-
-	writeFileSync(planPath, "# Feature plan\n\nRevised.\n");
-	answers.push({ text: "I think the plan is fine." });
-	expect(await review()).toContain("not the expected JSON");
+	expect(readFileSync(planPath, "utf8")).toBe("# Feature plan\n\nChange the code.\n");
+	for (const event of [
+		{ toolName: "propose", input: { title: "feature" } },
+		{ toolName: "bash", input: { command: "propose feature" } },
+		{ toolName: "write", input: { path: "xd://propose", content: "feature" } },
+	]) {
+		expect(await proposeCall(event)).toMatchObject({ block: true, reason: expect.stringContaining("could not run (round 1 of 3)") });
+	}
+	expect(await review()).toContain("round 2 of 3: approved.");
 	expect(await propose()).toBeUndefined();
 });
 
-test("a reviewer run that fails, times out or answers badly uses one of the rounds", async () => {
-	const failures = [
-		{ answer: { text: "", code: 1 }, reason: "exited with code 1" },
-		{ answer: { text: "", killed: true }, reason: "did not finish within 15 minutes" },
-		{ answer: { text: "I think the plan is fine." }, reason: "not the expected JSON" },
-	];
-	for (const [index, { answer, reason }] of failures.entries()) {
-		const round = index + 1;
-		writeFileSync(planPath, `# Feature plan\n\nRevision ${round}.\n`);
-		answers.push(answer);
-		const result = await review();
-		expect(result).toContain(`round ${round} of ${MAX_ROUNDS}`);
-		expect(result).toContain(reason);
-	}
+test("usage without a model identity is not attributed to the final reviewer", async () => {
+	userConfig(RECORDS_ON);
+	const first = { type: "message_end", message: { role: "assistant", usage: USAGE[0] } };
+	answers.push({ text: "", stdout: `${JSON.stringify(first)}\n${reviewerStdout(NIT_ONLY)}` });
+	await review();
+	expect(newRecord().usage).toEqual([{ ...USAGE[0], provider: null, model: null }, ...SAVED_USAGE]);
+});
 
-	writeFileSync(planPath, "# Feature plan\n\nRevision 4.\n");
-	expect(await review()).toContain(`All ${MAX_ROUNDS} plan review rounds`);
-	expect(reviewerCalls).toBe(MAX_ROUNDS);
+const REJECTED_DIAGNOSTIC = "- [unreviewed] Task 1: Fix: Rewrite the task. sensitive-value=example-only";
+
+test.each([
+	{ kind: "timeout", answer: { text: "", killed: true }, reason: "the reviewer did not finish within 15 minutes." },
+	{ kind: "stderr", answer: { text: "", code: 1, stderr: `Failure.\n${REJECTED_DIAGNOSTIC}` }, reason: "the reviewer exited with code 1." },
+	{ kind: "missing answer", answer: { text: "", stdout: `No answer.\n${REJECTED_DIAGNOSTIC}` }, reason: "the reviewer's output has no final answer." },
+	{ kind: "malformed answer", answer: { text: `Invalid answer.\n${REJECTED_DIAGNOSTIC}` }, reason: "the reviewer's answer is not the expected JSON." },
+	{ kind: "execution error", answer: null, reason: "the reviewer process could not run." },
+])("only a controlled finding reaches Delivery after a final-round $kind", async ({ answer, reason }) => {
+	userConfig(RECORDS_ON);
+	chmodSync(planPath, 0o600);
+	answers.push({ text: BLOCKER }, { text: "", killed: true });
+	expect(await review()).toContain("changes requested");
+	newRecord();
+	expect(await review()).toContain("round 2 of 3");
+	expect(await propose()).toMatchObject({ block: true, reason: expect.stringContaining("plan_review feature") });
+	expect(newRecord().usage).toBeNull();
+	expect(readFileSync(planPath, "utf8")).not.toContain("[unreviewed]");
+	if (answer) answers.push(answer);
+	else duringReview = () => { throw new Error(`Could not start.\n${REJECTED_DIAGNOSTIC}`); };
+	const last = await review();
+	const item = `- [unreviewed] Plan: Plan Review could not run in round 3 of 3, so that round returned no usable review. Reason: ${reason}`;
+	expect(last.match(/^- \[unreviewed\].*$/gm)).toEqual([item]);
+	const plan = readFileSync(planPath, "utf8");
+	expect(plan).toStartWith("# Feature plan\n\nChange the code.\n\n## Open review findings\n");
+	expect(plan).not.toContain(REJECTED_DIAGNOSTIC);
+	expect(statSync(planPath).mode & 0o777).toBe(0o600);
+	expect(newRecord()).toMatchObject({ outcome: "unavailable", round: 3, proposeSha256: sha(plan) });
+	const routed = runPython([join(import.meta.dir, "..", "..", "delivery", "scripts", "route_task.py"), "plan-findings", root, planPath], root);
+	expect(routed.code).toBe(0);
+	expect(JSON.parse(routed.stdout)).toEqual({ findings: [item] });
 	expect(await propose()).toBeUndefined();
-	expect(notifications.at(-1)?.message).toContain(`all ${MAX_ROUNDS} rounds are used`);
+	expect(notifications.at(-1)?.message).toContain("could not run");
+	expect(await review()).toContain("All 3 plan review rounds");
+	expect(reviewerCalls).toBe(3);
+	writeFileSync(planPath, "# Feature plan\n\nRevision 4.\n");
+	expect(await propose()).toBeUndefined();
+	expect(notifications.at(-1)?.level).toBe("warning");
+});
+
+test("a last-round failure never writes to a plan outside this session", async () => {
+	const text = "# Feature plan\n\nOutside the session.\n";
+	const path = useCwdPlan(text);
+	answers.push({ text: BLOCKER }, { text: BLOCKER }, { text: "", code: 1 });
+	await review();
+	await review();
+	expect(await review()).toContain("Tell the user that the last round returned no usable review");
+	expect(readFileSync(path, "utf8")).toBe(text);
+	expect(await propose()).toBeUndefined();
+});
+
+test("a last-round failure preserves an edit made after the first annotation check", async () => {
+	answers.push({ text: BLOCKER }, { text: BLOCKER }, { text: "", killed: true });
+	await review();
+	await review();
+	userConfig(RECORDS_ON);
+	const edited = "# Feature plan\n\nEdited as annotation began.\n";
+	const realPlanPath = realpathSync(planPath);
+	const originalFile = Bun.file;
+	let checking = false;
+	duringReview = () => { checking = true; };
+	const spy = vi.spyOn(Bun, "file").mockImplementation((...args) => {
+		const file = originalFile(...args);
+		if (checking && args[0] === realPlanPath) {
+			checking = false;
+			const read = file.text.bind(file);
+			file.text = async (): Promise<string> => {
+				const snapshot = await read();
+				writeFileSync(planPath, edited);
+				return snapshot;
+			};
+		}
+		return file;
+	});
+	try {
+		const result = await review();
+		expect(result).toContain("changed while the review ran");
+		expect(result).toContain("Tell the user that the last round returned no usable review");
+	} finally {
+		spy.mockRestore();
+	}
+	expect(newRecord().proposeSha256).toBeNull();
+	expect(readFileSync(planPath, "utf8")).toBe(edited);
+	expect(readdirSync(join(root, "artifacts", "local"))).toEqual(["feature-plan.md"]);
+	expect(await propose()).toBeUndefined();
 });
 
 test("an abort with the user-interrupt reason lets that plan text through until the plan changes", async () => {

@@ -28,7 +28,14 @@ OMP loads the plugin's extension when the `omp` process starts. After installing
 
 A review round takes minutes: about 7 minutes (median) in our sessions with `openai-codex/gpt-6-astra`. The reviewer stops after 15 minutes.
 
-Every reviewer run of a plan file is a round, including a run that cannot finish. After 3 rounds of one plan file, `propose` lets the plan through with a warning. When the last round still found blockers, the plugin lists its blockers and concerns in the `## Open review findings` section, and you decide on them in the approval dialog. One plan waits at most 3 × 15 minutes for reviews. If a review cannot run (no `omp` on `PATH`, a reviewer error, an answer that is not the expected JSON, or 15 minutes without an answer), the plugin warns and lets that plan text through unreviewed.
+Each plan file gets up to 3 rounds of 15 minutes each. If the reviewer cannot start, exits with an error, times out or returns no usable answer, that attempt counts as a round. In rounds 1 and 2, `propose` stays blocked and the agent runs `plan_review` again. You do not need to change the plan to retry.
+
+After round 3, `propose` lets the plan through even if the last round found blockers or failed. Check `## Open review findings` before approving:
+
+- If the reviewer found blockers, the section lists that round's blockers and concerns.
+- If the last round failed, an `[unreviewed]` item explains why. It refers to that round only, even when an earlier round reviewed the same text. The item never includes raw reviewer output. If the plan changed during review, lives outside the session's `local://` directory or cannot be written, the agent reports the failure to you instead.
+
+With automatic approval, the warning does not stop Delivery. [Delivery passes it to the task agents](delivery.md#plan-review-findings) when it is in the plan.
 
 To skip a running review, press Esc. These other interrupts of the running turn skip it the same way: Enter on an empty prompt while messages are queued, leaving plan mode with `/plan`, a collab guest's interrupt, an RPC `abort` or ACP cancel, and another extension's abort. The plugin warns that the plan goes to approval unreviewed; ask the agent to propose it. A skipped review does not use a round, and any edit to the plan after it needs a review again.
 
@@ -64,8 +71,8 @@ With records on, every `plan_review` call saves one JSON record in the session's
 | `plan` | `{"text", "sha256"}`: the plan text quoted to the reviewer and its SHA-256. For a plan file in the session's `local://` directory, the text has no `## Open review findings` section. `null` when no reviewer ran. The reviewer received that plugin version's reviewer prompt, then `Plan (<url>):` and the text between `<plan>` tags |
 | `answer` | The reviewer's final answer as written, before parsing; `null` without one |
 | `findings` | The findings parsed from the answer; `null` when the answer was not the expected JSON |
-| `usage` | The `usage` object of every assistant message the reviewer finished, from the `message_end` events of its JSON output, in order and as OMP reports it: one per model turn, turns before a recovery or continuation included. Add them up for the round's tokens and cost. `null` when the output has no finished assistant message |
-| `proposeSha256` | The SHA-256 the call stored for the `propose` gate: the hash of the plan text this call reviewed, plus the `## Open review findings` section the plugin wrote after the review. `null` when the call stored no hash: the outcome is `cancelled`, `exhausted` or `error`, or the plugin found the plan changed while the reviewer ran, which it checks only before writing open findings. A non-null hash belongs to the text this call reviewed, not necessarily to the plan file's current text. The gate lets a plan through when its current text has this hash and the outcome is not `revise`; after the 3 rounds it lets any text through |
+| `usage` | One entry per assistant `message_end` with usage, in output order. Each entry holds OMP's usage fields plus that message's `provider` and `model` (each `null` if absent). This attributes turns before a fallback or timeout to the model that reported them, even without a final answer. Add the entries up for the round's tokens and cost. `null` when the output has no finished assistant message |
+| `proposeSha256` | The SHA-256 of the plan text sent to the reviewer plus any `## Open review findings` section the plugin wrote, including an `[unreviewed]` item. `null` for `cancelled`, `exhausted` or `error`, or when the plugin detects an edit while adding the section. Before round 3, a matching hash lets the plan through only for `approve`, `approve-with-concerns` or `skipped`. After 3 rounds the gate lets any text through |
 
 A record holds the whole plan text and the reviewer's answer, and both can quote the repository's code: share a session's artifacts only where you would share that code. A fork of the session copies its artifacts, records included.
 
