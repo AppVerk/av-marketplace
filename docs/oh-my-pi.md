@@ -16,7 +16,9 @@ omp plugin install <plugin>@av-marketplace
 
 QA and Code Review's auto-accept and `after_review` need Python 3.11 or newer as `python3`, Delivery needs Python 3.9 or newer, and Commit needs `jq`; see [Prerequisites](installation.md#prerequisites).
 
-Delivery's and Plan Review's extensions need OMP 19.1.0 or newer: they check a plan when it is submitted with the `propose` command, which replaced `xd://propose` in that release. QA's OMP edition needs it too: its browser steps read the `browser` guide at `help://eval/browser`, which 19.1.0 moved from `xd://eval/browser`.
+Plan Review needs OMP 19.0.0 or newer. It checks the `propose` tool, a `propose <slug>` command in `bash` and a `write` of the slug to `xd://propose`. A `bash` redirect to `xd://propose` is not checked.
+
+Delivery and QA need OMP 19.1.0 or newer. Delivery checks the `propose` tool and command, not writes to `xd://propose`. QA's browser steps read the `browser` guide at `help://eval/browser`, which 19.1.0 moved from `xd://eval/browser`.
 
 ## Updating
 

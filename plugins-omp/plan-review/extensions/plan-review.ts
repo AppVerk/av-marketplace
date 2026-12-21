@@ -1,12 +1,13 @@
 /**
  * Plan review extension: a second model reviews every plan before it reaches the approval dialog.
  *
- * - Plan mode: appends the review procedure to the system prompt.
+ * - Plan mode: appends the review procedure to OMP's plan-mode instructions, including in `--plan-yolo` sessions.
  * - `plan_review <slug>` (a tool OMP runs as a `bash` command while tool commands are on): runs a headless `omp -p` on the `advisor` model role
  *   with read-only tools over the plan file, and returns its findings to the agent.
  * - While the reviewer runs, the tool reports its round and elapsed time every PROGRESS_INTERVAL_MS.
- * - `propose` (the tool, or the command in `bash`): blocked until a review found no blockers in the current plan text, the review could not run
- *   for that text, its run was aborted with OMP's user-interrupt reason (Esc, leaving plan mode, an RPC or ACP
+ * - `propose` (the tool, the command in `bash`, or a `write` to `xd://propose`): blocked until a review found no
+ *   blockers in the current plan text, the review could not run for that text, its run was aborted with OMP's
+ *   user-interrupt reason (Esc, leaving plan mode, an RPC or ACP
  *   cancel, or an extension's ctx.abort()), or MAX_ROUNDS reviewer runs of the plan file were used;
  *   a run that fails or times out counts as one of them.
  * - Open findings: a review without blockers writes its concerns, and a last round with blockers its blockers and
@@ -24,7 +25,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join, sep } from "node:path";
-import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
+import type { ContextEvent, ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import type { ExecResult } from "@oh-my-pi/pi-coding-agent/exec/exec";
 import { type LocalProtocolOptions, resolveLocalRoot } from "@oh-my-pi/pi-coding-agent/internal-urls/local-protocol";
 import { resolveApprovedPlan } from "@oh-my-pi/pi-coding-agent/plan-mode/approved-plan";
@@ -34,6 +35,8 @@ import { USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/messages
 export const MAX_ROUNDS = 3;
 /** Plan path OMP's plan mode starts with when none was chosen. */
 const DEFAULT_PLAN_URL = "local://PLAN.md";
+// OMP 19.0.x does not export PLAN_MODE_CONTEXT_MESSAGE_TYPE. The tests use the exported value from newer OMP.
+const PLAN_MODE_CONTEXT = "plan-mode-context";
 const OPEN_FINDINGS_HEADING = "## Open review findings";
 const REVIEW_TIMEOUT_MS = 15 * 60_000;
 const PROGRESS_INTERVAL_MS = 15_000;
@@ -84,7 +87,7 @@ type ReviewRecord = {
 
 const PLAN_REVIEW_PROMPT = `# Plan review
 
-This session has the plan-review plugin: a reviewer model checks every plan before it goes to approval. When the plan file is ready, run \`plan_review <slug>\` with the slug you will submit to \`propose\`. Only blockers request another round. When a review reports a blocker, resolve every blocker and concern it reports in the plan file, or state in the plan why a finding does not apply, then run the review again. A review without blockers approves the plan: if it reports concerns, the plugin lists them in a \`${OPEN_FINDINGS_HEADING}\` section at the end of the plan file, where the user decides on them in the approval dialog. Propose the plan without revising it for those concerns, and never write or edit that section yourself. \`propose\` is blocked until a review finds no blockers in the current plan text or ${MAX_ROUNDS} review rounds are used; when the last round still finds blockers, the plugin lists its blockers and concerns in the same section. If the user cancels a running review (Esc), do not review that unchanged plan text again unless the user asks: run \`propose <slug>\` when the user wants the plan proposed, and that text goes to approval unreviewed. After any edit to the plan, review it again as usual.`;
+This session has the plan-review plugin: a reviewer model checks every plan before it goes to approval. When the plan file is ready, run \`plan_review <slug>\` with the slug you will submit to \`propose\`. Only blockers request another round. When a review reports a blocker, resolve every blocker and concern it reports in the plan file, or state in the plan why a finding does not apply, then run the review again. A review without blockers approves the plan: if it reports concerns, the plugin lists them in a \`${OPEN_FINDINGS_HEADING}\` section at the end of the plan file, where the user decides on them in the approval dialog. Propose the plan without revising it for those concerns, and never write or edit that section yourself. \`propose\` is blocked until a review finds no blockers in the current plan text or ${MAX_ROUNDS} review rounds are used; when the last round still finds blockers, the plugin lists its blockers and concerns in the same section. If the user cancels a running review (Esc), do not review that unchanged plan text again unless the user asks: run \`propose <slug>\` when the user wants the plan proposed, and that text goes to approval unreviewed. After any edit to the plan, review it again as usual. Here \`propose\` means however your plan-mode instructions submit the slug for approval: the \`propose\` tool, a \`propose <slug>\` command, or a \`write\` of the slug to \`xd://propose\`; the plugin checks each of them.`;
 
 const REVIEWER_PROMPT = `You review an implementation plan before a human approves it. The plan is quoted below; the repository is the current directory.
 
@@ -392,15 +395,51 @@ function shellCommands(command: string): (string | null)[][] {
 	return commands;
 }
 
+type ContextMessage = ContextEvent["messages"][number];
+
+function isPlanApproval(message: ContextMessage): boolean {
+	if (message.role !== "user" && message.role !== "developer") return false;
+	const { content } = message;
+	const text = typeof content === "string" ? content : content.find(part => part.type === "text")?.text;
+	return text?.startsWith("Plan approved.") ?? false;
+}
+
+/** Older OMP versions keep a previous plan's instructions in the context after approval. */
+function withPlanReview(messages: ContextMessage[]): ContextMessage[] | undefined {
+	let result: ContextMessage[] | undefined;
+	for (let i = messages.length - 1; i >= 0; i--) {
+		const message = messages[i];
+		if (isPlanApproval(message)) break;
+		if (message.role !== "custom" || message.customType !== PLAN_MODE_CONTEXT) continue;
+		const { content } = message;
+		result ??= messages.slice();
+		result[i] = {
+			...message,
+			content: typeof content === "string" ? `${content}\n\n${PLAN_REVIEW_PROMPT}` : [...content, { type: "text", text: PLAN_REVIEW_PROMPT }],
+		};
+	}
+	return result;
+}
+
+/** `write` also accepts a hashline header `[path#TAG]` in place of the path. */
+function isProposeDevice(path: string): boolean {
+	const target = /^\[(.+?)(?:#[0-9A-Fa-f]{4})?\]$/.exec(path.trimEnd())?.[1] ?? path;
+	return /^xd:\/\/propose$/i.test(target.trim());
+}
+
 /**
- * The title a tool call submits to OMP's `propose`: a direct `propose` call's `title`, or the argument of
- * `propose <slug>` (or `--title <slug>`) in a `bash` command. `null` when the call runs `propose` in a form this
- * cannot read (twice, other arguments, a slug the shell would expand, input from JSON, a file or stdin);
- * `undefined` when it does not run `propose`.
+ * The title submitted by the `propose` tool, a `write` to `xd://propose`, or `propose <slug>` (or `--title <slug>`)
+ * in a `bash` command. `null` for an unreadable proposal (missing text, multiple commands, shell expansion or
+ * indirect input); `undefined` for other tool calls.
  */
 function proposedTitle(toolName: string, input: unknown): string | null | undefined {
 	const fields = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
 	if (toolName === "propose") return typeof fields.title === "string" ? fields.title : null;
+	if (toolName === "write") {
+		const path = fields.path ?? fields.file_path;
+		if (typeof path !== "string" || !isProposeDevice(path)) return undefined;
+		return typeof fields.content === "string" ? fields.content.trim() : null;
+	}
 	if (toolName !== "bash" || typeof fields.command !== "string") return undefined;
 	const proposals = shellCommands(fields.command).filter(words => words[0] === "propose");
 	if (proposals.length === 0) return undefined;
@@ -421,9 +460,10 @@ export default function planReviewExtension(pi: ExtensionAPI): void {
 		reviews.clear();
 	});
 
-	pi.on("before_agent_start", async (event, ctx) => {
-		if (!planModeChange(ctx)) return undefined;
-		return { systemPrompt: [...event.systemPrompt, PLAN_REVIEW_PROMPT] };
+	// `--plan-yolo` sessions receive the plan-mode instructions but record no `mode_change` entry.
+	pi.on("context", event => {
+		const messages = withPlanReview(event.messages);
+		return messages ? { messages } : undefined;
 	});
 
 	pi.registerTool({
