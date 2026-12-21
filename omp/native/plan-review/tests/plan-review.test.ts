@@ -5,10 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as zod from "@oh-my-pi/omptype/zod";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import { USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/messages";
+import approvedPlanPrompt from "@oh-my-pi/pi-coding-agent/prompts/system/plan-mode-approved" with { type: "text" };
+import { PLAN_MODE_CONTEXT_MESSAGE_TYPE, USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/messages";
 import planReviewExtension, { MAX_ROUNDS } from "../extensions/plan-review";
 
-type Hook = (event: { toolName?: string; input?: unknown }, ctx: ExtensionContext) => Promise<unknown>;
+type Hook = (event: { toolName?: string; input?: unknown; messages?: unknown[] }, ctx: ExtensionContext) => Promise<unknown>;
 type ToolResult = { content: { type: string; text: string }[] };
 type Tool = {
 	execute: (id: string, params: { title: string }, signal: AbortSignal | undefined, onUpdate: ((update: ToolResult) => void) | undefined, ctx: ExtensionContext) => Promise<ToolResult>;
@@ -167,6 +168,12 @@ function proposeCall(event: Parameters<Hook>[0]): Promise<unknown> {
 	const hook = hooks.get("tool_call");
 	if (!hook) throw new Error("Missing tool_call hook");
 	return hook(event, ctx);
+}
+
+function contextHook(messages: unknown[]): Promise<unknown> {
+	const hook = hooks.get("context");
+	if (!hook) throw new Error("Missing context hook");
+	return hook({ messages }, ctx);
 }
 
 async function review(title = "feature"): Promise<string> {
@@ -418,6 +425,8 @@ test("propose blocks an unreviewed plan and leaves other tool calls alone", asyn
 	expect(blocked.reason).toContain("run `plan_review feature`");
 
 	expect(await proposeCall({ toolName: "write", input: { path: "README.md", content: "feature" } })).toBeUndefined();
+	expect(await proposeCall({ toolName: "write", input: { path: "local://feature-plan.md", content: "# Feature plan\n" } })).toBeUndefined();
+	expect(await proposeCall({ toolName: "write", input: { path: "xd://plan_review", content: '{"title": "feature"}' } })).toBeUndefined();
 	expect(await proposeCall({ toolName: "bash", input: { command: "echo 'propose feature'" } })).toBeUndefined();
 	expect(await proposeCall({ toolName: "bash", input: { command: "git log --grep propose" } })).toBeUndefined();
 });
@@ -435,6 +444,53 @@ test("propose in a bash command passes the same gate, and a propose call it cann
 		expect(blocked.block).toBe(true);
 		expect(blocked.reason).toContain("run `propose <slug>` as a command of its own");
 	}
+});
+
+test("a proposal write without text cannot pass the review gate", async () => {
+	expect(await proposeCall({ toolName: "write", input: { path: "xd://propose" } })).toMatchObject({
+		block: true,
+		reason: expect.stringContaining("run `propose <slug>` as a command of its own"),
+	});
+});
+
+test.each([
+	["xd://propose", "feature\n"],
+	["[xd://propose#1A2B]", "feature"],
+	["XD://propose", " feature "],
+])("a write to %s needs a review of the submitted plan's current text", async (path: string, content: string) => {
+	vi.spyOn(ctx.sessionManager, "getBranch").mockReturnValue([]);
+	const proposal = { toolName: "write", input: { path, content } };
+	expect(await proposeCall(proposal)).toMatchObject({ block: true, reason: expect.stringContaining("run `plan_review feature`") });
+	answers.push({ text: NIT_ONLY });
+	expect(await review()).toContain(`round 1 of ${MAX_ROUNDS}: approved`);
+	expect(await proposeCall(proposal)).toBeUndefined();
+	writeFileSync(planPath, "# Feature plan\n\nDo something else.\n");
+	expect(await proposeCall(proposal)).toMatchObject({ block: true, reason: expect.stringContaining("The plan changed") });
+});
+
+test("plan-mode instructions include the review procedure without a mode_change entry (--plan-yolo)", async () => {
+	vi.spyOn(ctx.sessionManager, "getBranch").mockReturnValue([]);
+	const planMode = { role: "custom", customType: PLAN_MODE_CONTEXT_MESSAGE_TYPE, content: "Plan mode active." };
+	const user = { role: "user", content: "Plan the change." };
+	const expected = { ...planMode, content: expect.stringMatching(/^Plan mode active\.\n\n# Plan review\n/) };
+	expect(await contextHook([planMode, user])).toEqual({ messages: [expected, user] });
+	const part = { type: "text", text: planMode.content };
+	expect(await contextHook([{ ...planMode, content: [part] }])).toEqual({
+		messages: [{ ...planMode, content: [part, { type: "text", text: expect.stringMatching(/^# Plan review\n/) }] }],
+	});
+	expect(await contextHook([user])).toBeUndefined();
+});
+
+test("approval ends the review instructions for that plan, not for the next one", async () => {
+	const planMode = { role: "custom", customType: PLAN_MODE_CONTEXT_MESSAGE_TYPE, content: "Plan mode active." };
+	const prompt = approvedPlanPrompt.replaceAll("{{planFilePath}}", "local://feature-plan.md").replace("{{planContent}}", "# Feature plan");
+	const approval = { role: "user", content: [{ type: "text", text: prompt }] };
+	expect(await contextHook([planMode, approval])).toBeUndefined();
+	expect(await contextHook([planMode, { ...approval, role: "developer", synthetic: true }])).toBeUndefined();
+	const approved = { role: "user", content: prompt };
+	expect(await contextHook([planMode, approved, planMode])).toEqual({
+		messages: [planMode, approved, { ...planMode, content: expect.stringContaining("# Plan review") }],
+	});
 });
 
 test("a title that names no plan file is checked against the plan `propose` falls back to", async () => {
