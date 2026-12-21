@@ -152,10 +152,12 @@ class PlanTests(unittest.TestCase):
         for label, expected in (("draft", "draft"), (None, "none"), ("maybe", "none"), ("`ApPrOvEd`", "approved")):
             with self.subTest(label=label):
                 path = self.plan(review=label)
+                digest = hashlib.sha256(path.read_bytes()).hexdigest()
                 self.assertEqual(plan_identity(self.repo, path), {
                     "plan": "docs/testing/plans/test-plan.md",
-                    "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                    "sha256": digest,
                     "review": expected,
+                    "marker": f"QA plan: docs/testing/plans/test-plan.md sha256={digest} review={expected}",
                 })
 
     def test_review_replaces_source_line_and_changes_hash(self) -> None:
@@ -356,6 +358,10 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(parse_plan(path).open_items, OPEN_LINES)
 
         original = path.read_bytes()
+        self.assertEqual(
+            json.loads(result.stdout)["marker"],
+            f"QA plan: {relative} sha256={hashlib.sha256(original).hexdigest()} review=open",
+        )
         read_error = "open items file is not readable JSON"
         without_note = {key: value for key, value in OPEN_ITEMS[0].items() if key != "note"}
         for content, message in (
@@ -403,18 +409,24 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), original)
 
     def test_cli_plan_identity_and_review(self) -> None:
-        path = self.plan(review="draft")
+        path = self.plan(name="select list.md", review="draft")
         relative = path.relative_to(self.repo).as_posix()
 
         identity = self.cli("plan", "identity", relative)
         self.assertEqual(identity.returncode, 0, identity.stderr)
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
         self.assertEqual(json.loads(identity.stdout), {
-            "plan": relative, "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "review": "draft",
+            "plan": relative, "sha256": digest, "review": "draft",
+            "marker": f"QA plan: {relative} sha256={digest} review=draft",
         })
 
         review = self.cli("plan", "review", relative, "--state", "approved")
         self.assertEqual(review.returncode, 0, review.stderr)
         self.assertEqual(json.loads(review.stdout)["review"], "approved")
+        self.assertEqual(
+            json.loads(review.stdout)["marker"],
+            f"QA plan: {relative} sha256={hashlib.sha256(path.read_bytes()).hexdigest()} review=approved",
+        )
 
         missing = self.cli("plan", "identity", "missing.md")
         self.assertEqual(missing.returncode, 1)
@@ -434,8 +446,10 @@ class PlanTests(unittest.TestCase):
                 recorded = self.cli("plan", "review", relative, "--state", state)
                 self.assertEqual(recorded.returncode, 0, recorded.stdout)
                 self.assertIn(f"- Review: {state}\n", path.read_text())
+                digest = hashlib.sha256(path.read_bytes()).hexdigest()
                 expected = {
-                    "plan": relative, "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "review": state,
+                    "plan": relative, "sha256": digest, "review": state,
+                    "marker": f"QA plan: {relative} sha256={digest} review={state}",
                 }
                 self.assertEqual(json.loads(recorded.stdout), expected)
 

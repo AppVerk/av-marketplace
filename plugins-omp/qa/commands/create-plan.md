@@ -65,11 +65,11 @@ An engine/version/I/O error without a recognized config state is not a missing c
 
 Load `qa:plan-authoring` with the user's argument verbatim (or `(empty)`), the `config` JSON and the three progress tasks. Follow its Steps 2-5: engine tool detection, desktop driver detection and the browser probe, planner draft, at most three review rounds, of which only a blocker starts another, and recording the review outcome in the plan (Step 5). It sends the same safe `Config:` projection of `targets`, `desktop`, `defaults`, `users`, `values` and `stores` to both agents in every round.
 
-Consume its return contract: `plan`, `review` outcome and `open_findings`, plus optional nits and declined findings. On `{"error": ...}`, stop with `Test plan generation failed: <reason>`; do not propose running a nonexistent plan. Never duplicate the skill's detection, drafting or review logic in this command.
+Consume its return contract: `plan`, `plan_marker`, `review` outcome and `open_findings`, plus optional nits and declined findings. On `{"error": ...}`, stop with `Test plan generation failed: <reason>`; do not propose running a nonexistent plan. Never duplicate the skill's detection, drafting or review logic in this command.
 
 ### Step 5: Propose Next Step
 
-Display:
+Start the final answer with `plan_marker` verbatim on its own line of assistant text (`QA plan: …`), without Markdown or quotes. Tool output does not count. If it is null, show the recording error instead; never substitute an earlier identity.
 
 Use the returned `plan`, `review`, `open_findings`, `nits` and `declined_findings` for this display. Select the review line from `review.outcome`: `approved`; `open` with no blocker in `open_findings`; `open` with a blocker; or `unreviewed`. Include `review.reason` when present. Do not turn exhausted rounds, open concerns or a declined finding into approval.
 

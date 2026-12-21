@@ -213,13 +213,17 @@ def _read_plan(path: Path) -> tuple[bytes, str]:
 
 
 def plan_identity(repo: Path, path: Path) -> dict[str, str]:
-    """Return the plan's display path, exact-byte hash, and recorded review state."""
+    """Build the identity and its transcript line from the same saved bytes."""
 
     data, text = _read_plan(path)
+    plan = display_path(repo.resolve(), path.resolve())
+    digest = hashlib.sha256(data).hexdigest()
+    review = _review_state(_source(text)) or "none"
     return {
-        "plan": display_path(repo.resolve(), path.resolve()),
-        "sha256": hashlib.sha256(data).hexdigest(),
-        "review": _review_state(_source(text)) or "none",
+        "plan": plan,
+        "sha256": digest,
+        "review": review,
+        "marker": f"QA plan: {plan} sha256={digest} review={review}",
     }
 
 

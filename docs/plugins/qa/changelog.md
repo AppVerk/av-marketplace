@@ -2,7 +2,7 @@
 
 This page lists user-visible changes per release.
 
-## 3.4.0: resume plan reviews and stop at the first round without a blocker
+## 3.4.1: resume plan reviews and stop at the first round without a blocker
 
 A QA plan review now ends at the first round that finds no blocker. Its concerns no longer send the plan back to the planner: the planner checks each one against the repository and records it as `accepted` (the plan leaves that gap uncovered in this run) or `declined` with its reason, without changing the scenarios, so testers run the plan the reviewer checked. The plan's `Review:` is `open`. A round with a blocker still goes back to the planner, who resolves its blockers and concerns, and the review still stops after three rounds.
 
@@ -10,7 +10,9 @@ The concerns and the planner's decisions are listed in a `## Open coverage items
 
 ### Plan identity and reasons a run did not start
 
-`/qa:run` and `/qa:create-plan` print `QA plan: <path> sha256=<hash> review=<state>` after the planner drafts a plan, after each revision and when the review ends. `/qa:run` also prints it when it selects an existing plan. Before every stop that happens before a run starts, `/qa:run` prints `QA not run: <cause>` immediately before the stop message, except when a generated plan has nothing to test. An unattended harness can use these lines to decide whether and how to run QA again. See [Lines for automation](../qa.md#lines-for-automation) for review states, causes and retry advice.
+`/qa:create-plan` includes `QA plan: <path> sha256=<hash> review=<state>` in its final answer. When `/qa:run` stops before starting tests, it includes the latest saved identity if available and prints `QA not run: <cause>` before the stop message. A generated plan with nothing to test still gets its own message without a cause line.
+
+If a session is interrupted before the assistant prints the line, a runner can read `marker` from the last successful `plan identity` or `plan review` result for that plan and check the hash against the file. See [Lines for automation](../qa.md#lines-for-automation) for review states, causes and retry advice.
 
 A plan's `## Source` now includes `Review:` and `Changed files:`. The planner writes `Review: draft`; when the review ends, the new engine command `plan review` records `approved`, `open` (concerns only), `blocked` (an unresolved review blocker, distinct from a `BLK-NN` defect) or `unreviewed`. The new `plan identity` command reports the plan's path, SHA-256 hash and review state. `Changed files:` lists the paths changed in the diff, which a resumed review uses to check coverage.
 

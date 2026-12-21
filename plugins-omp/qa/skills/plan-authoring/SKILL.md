@@ -34,7 +34,7 @@ none
 
 Do not bootstrap, extend or repair config here. With `none`, the planner writes `$QA_…` names, target names and desktop app names grounded in repository evidence, never literal credentials or guesses at their values. `/qa:run` checks the plan and fills missing configuration through its own `plan check` flow. Plan authoring does not require config trust because it executes no config recipe or value source.
 
-**Plan identity.** Where a step says *print the plan identity*, run the installed engine's `plan identity <plan>`, or use the JSON that `plan review` returned, and print it on its own visible line exactly as `QA plan: <plan> sha256=<sha256> review=<review>`. Print the line before proceeding to the next step or dispatch so automation can find the last identity after an interrupted session. Keep the latest identity's `sha256` for the current plan; if the call fails, print its error and discard any previous hash. A failed call does not stop authoring.
+**Plan identity checkpoints.** After a draft or revision, run `plan identity <plan>`. After recording the review, use `plan review`'s own result. At each checkpoint your **next assistant text, before any more tool calls**, must be the engine's `marker` verbatim on a line by itself, starting with `QA plan:`. No Markdown, quotes or abbreviated hash. Tool output and the skill's JSON return are not visible assistant text. Automation needs this line even if the session is interrupted. Keep the returned `sha256`; on failure show the error, discard the previous identity and continue authoring.
 
 ## Workflow
 
@@ -98,7 +98,9 @@ Keep `plan`, `source` and `changed_files` for the review. Print the plan identit
 
 Run at most 3 review rounds; only a blocker starts another round. In round `n`:
 
-1. Dispatch the reviewer:
+1. **Send the user the plan receipt, then dispatch the reviewer.** The assistant message that calls the reviewer must begin with a text block containing just the current `QA plan:` line (copy `marker` from the draft, revision or Resume review input). Skip that block only if you already sent the same line for this checkpoint or the identity call failed. This is required output even in headless mode, not a progress update. Do not put it inside the agent prompt.
+
+   Then call:
 
    ```
    Task(
@@ -175,7 +177,9 @@ Only when the hashes match, read the planner's `{"plan": ..., "decisions": [...]
 
 Run `plan review <plan> --state <state>`. If `review.decide_identity_failed` is `true`, record `unreviewed` without `--open-items`, including when the review resumed from `blocked`: the reviewer found no blockers on the checked copy, but the current copy needs a new review. Otherwise record `blocked` when `open_findings` contains a `blocker`, or when resuming a `blocked` plan whose `review.outcome` is `unreviewed`: a failed review cannot clear a recorded blocker. In all other cases record `review.outcome` (`approved`, `open` or `unreviewed`).
 
-Pass `--open-items <file>` only when recording `open` after Step 4 item 4. Use Write to save the open concerns to a temporary file outside the repository, as a JSON array in finding-number order with one `{"location": "<location>", "issue": "<issue>", "fix": "<fix>", "decision": "accepted|declined|undecided", "note": "<note, or empty>"}` object per concern. The engine writes them to the plan's `## Open coverage items` section, which the QA report repeats; a call without `--open-items` removes that section. Print the plan identity from the returned JSON. On failure, print the error and return the review outcome anyway. A later `/qa:run <plan>` resumes review if the saved state is `draft`, `blocked` or `unreviewed`.
+Pass `--open-items <file>` only when recording `open` after Step 4 item 4. Use Write to save the open concerns to a temporary file outside the repository, as a JSON array in finding-number order with one `{"location": "<location>", "issue": "<issue>", "fix": "<fix>", "decision": "accepted|declined|undecided", "note": "<note, or empty>"}` object per concern. The engine writes them to the plan's `## Open coverage items` section, which the QA report repeats; a call without `--open-items` removes that section.
+
+**Final checkpoint, including Resume review:** print `plan review`'s `marker` now and return it as `plan_marker`. Never reuse a draft or Decide hash: recording the state and open items changes the file. The saved state can be `blocked` even when `review.outcome` is `open` or `unreviewed`. If recording fails, show the error, return `plan_marker: null` and still return the review outcome. A later `/qa:run <plan>` resumes review if the saved state is `draft`, `blocked` or `unreviewed`.
 
 ## Resume review
 
@@ -193,6 +197,7 @@ Return one JSON object to the caller; do not propose `/qa:run` from this skill. 
 ```json
 {
   "plan": "<saved plan path>",
+  "plan_marker": "<verbatim marker from Step 5, or null on recording failure>",
   "desktop_drivers": "<the Desktop drivers block, verbatim>",
   "review": {"outcome": "approved|open|unreviewed", "round": 1, "reason": null, "decide_identity_failed": false},
   "open_findings": [{"severity": "blocker|concern", "location": "<section or path>", "issue": "<finding>", "fix": "<requested fix>", "decision": "accepted|declined|undecided", "note": "<planner's note>"}],

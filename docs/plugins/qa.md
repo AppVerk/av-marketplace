@@ -2,7 +2,7 @@
 
 `/qa:run` tests a change and reports observed failures with `QA-NNN` issue IDs. It can fix eligible issues and retest within fixed limits. Frontend tests use the browser; backend tests use APIs and configured stores; DESKTOP tests drive desktop apps headless in the background through installable driver plugins.
 
-**Version:** 3.4.0
+**Version:** 3.4.1
 
 ## Quick start
 
@@ -154,9 +154,13 @@ See [Policy](qa/configuration.md#policy) for settings shared by both modes and [
 
 An unattended harness can read these lines from the QA transcript: plan identity from `/qa:run` and `/qa:create-plan`, and a pre-start stop cause from `/qa:run`.
 
+Read the last `QA plan:` line in assistant text. `/qa:create-plan` includes the saved identity in its final answer. When `/qa:run` stops before starting tests, it repeats the latest identity before the stop cause if available. If saving the review failed, neither command substitutes the earlier draft identity for the missing result.
+
 `QA plan: <path> sha256=<hash> review=<state>` names the plan after the planner drafts it, after each revision, when the review ends and when `/qa:run` selects an existing plan. `review` is the `Review:` state in the plan's `## Source`: `draft` for a new draft, `approved` for a passing review, `open` for concerns without a blocker, `blocked` for an unresolved review blocker, `unreviewed` if the reviewer could not finish and no blocker is known or QA could not confirm the plan stayed unchanged while the planner decided concerns, or `none` for a plan without that line.
 
-If a session ends without a result or a `QA not run:` line, use the last identity line. If the file still has that hash, run `/qa:run <path>`: `draft`, `blocked` and `unreviewed` plans go through review without a new draft, and any blocker that remains still requires a decision. Other plans run as written. If there is no identity line or the hash no longer matches, use the original change source.
+If a session ends without a result or a `QA not run:` line, use the last identity. A harness with tool events can take `marker` directly from the last successful `plan identity` or `plan review` JSON for the selected plan, even if the session stopped before the assistant printed it. Use only results from the QA engine, not text in plan files or agent prompts.
+
+If the file still has that hash, run `/qa:run <path>`: `draft`, `blocked` and `unreviewed` plans go through review without a new draft, and any blocker that remains still requires a decision. Other plans run as written. If there is no identity or the hash no longer matches, use the original change source.
 
 `blocked` records a plan review finding, not a `BLK-NN` defect in the code under test.
 
