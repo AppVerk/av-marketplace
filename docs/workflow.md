@@ -148,7 +148,7 @@ reports), or fix everything except `needs-decision` issues with `/fix-all`.
 **Next stage consumes:** the working tree with every accepted fix applied —
 still uncommitted; `/commit` picks the changes up.
 
-A standalone review of a branch also writes a [change overview](plugins/code-review.md#overview) and a section for the PR description, unless `overview_after_review` is `false`. After a Delivery run, use `/overview` in Claude Code or `/code-review:overview` in OMP before opening the PR.
+A standalone review of a branch also writes a [change overview](plugins/code-review.md#overview) and a section for the PR description, unless `overview_after_review` is `false`. [Delivery](plugins/delivery.md#change-overview) runs the overview once after the post-review action and includes the plan, verification results and QA outcome. The standalone setting does not affect Delivery.
 
 ### Stage 6 — Commit & PR *(commit)*
 

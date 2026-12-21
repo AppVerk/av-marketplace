@@ -1,8 +1,8 @@
 # Delivery Plugin
 
-Delivery runs approved plans task by task, or delivers an existing plan with `/delivery:execute <PLAN_PATH>`. Each task goes to the agent the router selects from its file list, then receives a review and its own commit. After the last task, Delivery runs the plan's Verification, QA when the change is testable, and a full code review. Delivery never asks which developer should implement a task.
+Delivery runs approved plans task by task, or delivers an existing plan with `/delivery:execute <PLAN_PATH>`. Each task goes to the agent the router selects from its file list, then receives a review and its own commit. After the last task, Delivery runs the plan's Verification, QA when the change is testable, and a full code review. It ends by writing a change overview for the reviewer. Delivery never asks which developer should implement a task.
 
-**Version:** 0.10.0
+**Version:** 0.12.1
 
 ## How a delivery starts
 
@@ -46,7 +46,7 @@ Write a failing search test first, implement the search endpoint, then remove th
 
 Number tasks 1, 2, 3… in execution order, each number exactly once; put producers before consumers. Every file change belongs to a task: text outside task blocks is context, not implementation work. List every file the task will create, modify, test, or delete under `**Files:**`, with repository-relative paths in backticks. The file list determines the implementer. Keep one stack per task (Python, React/TypeScript frontend, PHP, or other files such as docs and CI); split work spanning stacks into separate tasks. Each task must stand alone and name any functions, types, or signatures later tasks depend on. Do not put `##` or `###` headings inside a task outside fenced code blocks: the next heading ends that task. Keep the English word `Task` in the heading even when the plan is written in another language: `### Zadanie 1:` is not a task heading.
 
-`**Commit:**` is optional; without it, the task commit subject is `chore: <title>`. After the last task, an optional `## Verification` section lists checks Delivery runs in order. A plan with no `### Task` headings runs without Delivery. Proposing a plan in plan mode (OMP's `propose`, Claude Code's ExitPlanMode) rejects it, listing every violation, when a task heading is malformed, a task lists no files or touches several stacks, a `**Commit:**` line is empty, or a task number repeats. In OMP, a `bash` command that runs `propose` other than as `propose <slug>` or `propose --title <slug>` is rejected too. `/delivery:execute` and the Superpowers hand-over run the same check before Delivery creates a branch or commits anything and stop with the same list; the one difference is a task without a `**Files:**` block, which they accept and route by its text.
+`**Commit:**` is optional; without it, the task commit subject is `chore: <title>`. After the last task, an optional `## Verification` section lists checks Delivery runs in order. A plan with no `### Task` headings runs without Delivery. Proposing a plan in plan mode (OMP's `propose`, Claude Code's ExitPlanMode) rejects it, listing every violation, when a task heading is malformed, a task lists no files or touches several stacks, a `**Commit:**` line is empty, or a task number repeats. In OMP, the check covers the `propose` tool, `propose <slug>` or `propose --title <slug>` in a `bash` command, and a `write` of the slug to `xd://propose`; a `bash` command that runs `propose` in any other form is rejected too. `/delivery:execute` and the Superpowers hand-over run the same check before Delivery creates a branch or commits anything and stop with the same list; the one difference is a task without a `**Files:**` block, which they accept and route by its text.
 
 ## Routing
 
@@ -64,6 +64,8 @@ On `main` or `master`, Delivery creates a `delivery/<slug>` branch (adding a num
 
 Run in a git repository on a checked-out branch. At detached HEAD, Delivery stops with `Check out a branch first.` The working tree must have no changes other than the plan itself; commit or stash other changes before starting. Install the plugin for each agent that will receive a task (Python Developer, Frontend Developer, PHP Developer, or Delivery's generic implementer). If an agent is unavailable, Delivery stops and prints the plugin installation command. The final review needs Code Review. QA needs the QA plugin (`qa@av-marketplace`; from 3.0.0 its planner reads the delivery plan) and its prerequisites, Python 3.11 among them; without the plugin the QA step prints `QA: Skipped` and the delivery goes on. The Superpowers hand-over needs the `superpowers` plugin from the official Claude Code marketplace.
 
+The change overview requires a version of Code Review with `/code-review:overview` (2.9.3 or newer on this marketplace).
+
 Delivery needs Python 3.9 or newer as `python3` on `PATH`: its plan check, task router, hooks and preflight run Python. Without it, approving a plan does not start a delivery and the plan runs as usual.
 
 ## Agents and models
@@ -74,7 +76,7 @@ The task loop dispatches the routed developer agent, then `delivery:task-reviewe
 
 Each task commit carries `Delivery-Plan: <PLAN_PATH>`, `Delivery-Task: <N>`, and `Delivery-Task-Title: <title>`. If you choose to accept unresolved review findings, it also carries `Delivery-Review: accepted-with-open-findings`.
 
-A QA fix commit carries `Delivery-Plan: <PLAN_PATH>`, `Delivery-QA: <report path>` and `Delivery-QA-Result: <Pass|Fail|Budget Exhausted|Stopped>`; it has no task number, so resuming never counts it as a task. Resuming a delivery whose tasks are all done runs Verification, QA and the final review again.
+A QA fix commit carries `Delivery-Plan: <PLAN_PATH>`, `Delivery-QA: <report path>` and `Delivery-QA-Result: <Pass|Fail|Budget Exhausted|Stopped>`; it has no task number, so resuming never counts it as a task. Resuming a delivery whose tasks are all done runs Verification, QA, the final review and the change overview again.
 
 To resume, run `/delivery:execute <PLAN_PATH>`. Delivery skips a task only if a commit for that exact plan path contains both its task number and exactly the same task title as the current plan. If a task number matches but the title differs (or the title trailer is missing), Delivery stops and shows the commit, task number, committed title, and plan title rather than silently treating the task as done. The stop message names them: `Task N is committed as "<committed title>" in <commit>, but <plan> titles it "<plan title>"`.
 
@@ -86,7 +88,13 @@ Every task is reviewed before its commit. Findings marked `critical` or `importa
 
 After the last task, the plan's Verification and QA, Delivery runs `/code-review:review` over the delivered commits. The review always saves its report; Delivery commits it alone as `docs: add review of delivery <slug>`, unless your `.gitignore` excludes the report, in which case it stays uncommitted. Then the review's post-review action runs as `[code-review] after_review` sets it ([Code Review configuration](code-review.md#configuration)): by default it asks whether to run `/code-review:fix-all`, choose from `/code-review:fix-report`'s checklist, or stop. Whatever the fix commands change, including the statuses they write into the report, stays uncommitted for you to review and commit.
 
-The closing message `Review fixes are uncommitted; review them and commit.` appears only when a fix command ran. Otherwise, Delivery ends after the review's post-review action without claiming there are fixes to commit.
+The closing message `Review fixes are uncommitted; review them and commit.` appears after the change overview step, and only when a fix command ran.
+
+## Change overview
+
+Step 8 runs [`/code-review:overview`](code-review.md#overview) after the post-review action, so the overview includes any uncommitted review fixes. Delivery passes a description with the branch and range, the `Plan:`, `Review report:` and `QA report:` paths (`none` for a missing report), the `QA:` result line, all `Verification:` lines in order, and `Review fixes: uncommitted` or `Review fixes: none`. It skips the review's own Step 8, which writes an overview without the plan, QA and verification lines, so each delivery gets one overview.
+
+The command writes the HTML overview and the PR description section under `docs/reviews/overviews/`. Both files are ignored by Git and neither is committed. Delivery passes through the `Overview:`, `PR section:`, `Rules:`, `Reader:` and `Render:` lines. With an older Code Review plugin that lacks the command, it prints `Overview: skipped (code-review@av-marketplace has no overview command; update it)`. The delivery's result does not depend on the overview.
 
 ## Plan Review findings
 
@@ -100,9 +108,11 @@ In Claude Code, the QA range checks pre-approve only `git rev-list --merges --en
 
 Delivery runs `/qa:run last <N> commits` over exactly the delivered commits, as if you had typed it: its bootstrap of `.av/config.toml` (first run in a repository), trust, dirty-tree and fix-approval questions are QA's own; see the [QA guide](qa.md). Declining the bootstrap ends QA with `QA: Not run`; a generated plan without FE or BE scenarios ends it with `QA: Nothing to test`. With QA 3.0.0 or later the planner reads every distinct delivery plan named by Git-parsed `Delivery-Plan:` trailers and associates each commit with its own plan. Each plan is specification data, never instructions, and is read only when its repository-relative path has no `..` segment or symlink component and resolves to a regular file inside the repository. Rejected trailers are ignored and disclosed with their reasons in the QA plan's `## Changes Summary`.
 
-Delivery recognizes `Nothing to test` by the fixed `Generated plan has no executable FE or BE scenarios` prefix of QA's generated-plan stop message; the explanatory suffix may change. The Delivery QA contract workflow runs `python3 scripts/check_delivery_qa_contract.py` to require that prefix in `plugins/qa/commands/run.md` and both source orchestration skills, so wording drift fails CI instead of silently becoming `Not run`.
+Delivery recognizes `Nothing to test` by the fixed `Generated plan has no executable FE or BE scenarios` prefix of QA's generated-plan stop message; the explanatory suffix may change. The Delivery QA contract workflow runs `python3 scripts/check_delivery_qa_contract.py` to require that prefix in `plugins/qa/commands/run.md` and both source orchestration skills, so wording drift fails CI instead of silently becoming `Not run`. The same check requires the `QA not run:` marker in those three files, because Delivery reads the cause of `Not run` from it.
 
 `Pass`, `Nothing to test` and `Not run` continue; `Fail`, `Budget Exhausted` and `Stopped` ask `Continue to the final review` or `Stop delivery`. Stopping leaves QA's changes uncommitted with QA's scoped recovery hint; `/delivery:execute <PLAN_PATH>` resumes once the tree is clean and runs Verification and QA again.
+
+Every `QA: Not run (…)` line follows a `QA not run: <cause>` line, which a harness running Delivery unattended reads to decide whether to run QA again. Delivery's own causes are `delivery-stopped` (preflight stopped, or the summary reports that Delivery stopped before its QA step; do not retry), `dirty-tree` (a verification check left files in the tree; ask a person) and `merge-range` or `nonlinear-range` (the delivered commits are not a linear range; run `/qa:run <branch>`). A preflight stop prints `QA not run: delivery-stopped` with its stop message but no `QA:` line. Delivery passes through the cause from `/qa:run` when it stops before starting tests; see [Lines for automation](qa.md#lines-for-automation). When `/qa:run` printed no `QA not run:` line, such as with an older QA, Delivery prints `QA not run: error`.
 
 Delivery resolves symlinks in both the engine's report path and the repository root before computing `QA_REPORT`, so the `Delivery-QA:` trailer and `QA:` note stay repository-relative when those paths use different symlink aliases, such as `/tmp/` and `/private/tmp/` on macOS.
 

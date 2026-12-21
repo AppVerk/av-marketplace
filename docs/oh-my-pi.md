@@ -2,7 +2,7 @@
 
 Most OMP plugins are generated from the same sources as their Claude Code editions. The OMP column of [Available Plugins](../README.md#available-plugins) shows which plugins it contains. Plan Review exists only in OMP; Delivery's OMP edition is written for OMP instead of generated from its Claude Code edition:
 
-- [Delivery](plugins/delivery.md) delivers an approved plan-mode plan task by task: each task goes to the developer agent that owns its files, is reviewed, and gets its own commit; then QA runs when the change is testable, and a code review closes the delivery.
+- [Delivery](plugins/delivery.md) delivers an approved plan-mode plan task by task: each task goes to the developer agent that owns its files, is reviewed, and gets its own commit. Delivery then runs verification, QA on testable changes, a code review and a change overview for the reviewer.
 - [Plan Review](plugins/plan-review.md) has a second model review every plan-mode plan before it reaches the approval dialog.
 
 ## Installation
@@ -16,9 +16,9 @@ omp plugin install <plugin>@av-marketplace
 
 QA and Code Review's auto-accept and `after_review` need Python 3.11 or newer as `python3`, Delivery needs Python 3.9 or newer, and Commit needs `jq`; see [Prerequisites](installation.md#prerequisites).
 
-Plan Review needs OMP 19.0.0 or newer. It checks the `propose` tool, a `propose <slug>` command in `bash` and a `write` of the slug to `xd://propose`. A `bash` redirect to `xd://propose` is not checked.
+Delivery and Plan Review need OMP 19.0.0 or newer. Both check the `propose` tool, a `propose <slug>` command in `bash` and a `write` of the slug to `xd://propose`. A `bash` redirect to `xd://propose` is not checked.
 
-Delivery and QA need OMP 19.1.0 or newer. Delivery checks the `propose` tool and command, not writes to `xd://propose`. QA's browser steps read the `browser` guide at `help://eval/browser`, which 19.1.0 moved from `xd://eval/browser`.
+QA's OMP edition needs OMP 19.1.0 or newer: its browser steps read the `browser` guide at `help://eval/browser`, which 19.1.0 moved from `xd://eval/browser`.
 
 ## Updating
 
