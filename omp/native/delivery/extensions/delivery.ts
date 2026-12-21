@@ -1,15 +1,15 @@
 /**
  * Delivery extension: plan mode → delivery.
  *
- * - Plan mode in a git repository: appends the delivery task format to the system prompt.
- * - `propose` (the tool, or the command in `bash`): rejects a plan whose `### Task` blocks the router cannot route.
+ * - Plan mode in a git repository: appends the delivery task format to OMP's plan-mode instructions, the `plan-mode-context` message OMP adds to the model's context on every plan-mode turn, `--plan-yolo` sessions included.
+ * - `propose` (the tool, the command in `bash`, or a `write` of the slug to `xd://propose`): rejects a plan whose `### Task` blocks the router cannot route.
  * - Plan approval (the interactive "Plan approved." prompt): when the plan has `### Task`
  *   headings, adds a message that hands it to the Delivery run of skill://delivery:orchestration.
  * - Plan approval that cannot start delivery (missing plan file, failed check, no valid task) warns instead of staying silent.
  */
 import { existsSync } from "node:fs";
 import * as path from "node:path";
-import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
+import type { ContextEvent, ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { resolveLocalUrlToPath } from "@oh-my-pi/pi-coding-agent/internal-urls/local-protocol";
 import { normalizePlanTitle, planFileUrlForSlug } from "@oh-my-pi/pi-coding-agent/plan-mode/approved-plan";
 
@@ -22,6 +22,11 @@ type PlanCheck = { tasks: number; problems: string[]; no_files: string[] };
 const APPROVED_PLAN_PREFIX = "Plan approved.";
 const PLAN_TAG_START = '<plan path="';
 const PLAN_TAG_END = '">';
+// customType of the message that carries OMP's plan-mode instructions. OMP adds it to the model's context on every
+// plan-mode turn, also in a `--plan-yolo` session, which records no `mode_change` entry. Inlined because OMP 19.0.x
+// exports no constant for it; tests/delivery.test.ts builds its messages from OMP's PLAN_MODE_CONTEXT_MESSAGE_TYPE,
+// so a rename fails those tests.
+const PLAN_MODE_CONTEXT = "plan-mode-context";
 
 const PLAN_FORMAT = `# Delivery plans
 
@@ -61,15 +66,6 @@ async function checkPlan(pi: ExtensionAPI, root: string, file: string): Promise<
 	const { code, stdout, stderr } = await pi.exec("python3", [ROUTER, "check", root, file], { timeout: 10_000 });
 	if (code !== 0) throw new Error(`${ROUTER}: ${stderr.trim() || `exit code ${code}`}`);
 	return JSON.parse(stdout);
-}
-
-function inPlanMode(ctx: ExtensionContext): boolean {
-	const branch = ctx.sessionManager.getBranch();
-	for (let i = branch.length - 1; i >= 0; i--) {
-		const entry = branch[i];
-		if (entry.type === "mode_change") return entry.mode === "plan";
-	}
-	return false;
 }
 
 function localPath(url: string, ctx: ExtensionContext): string | undefined {
@@ -153,15 +149,52 @@ function shellCommands(command: string): (string | null)[][] {
 	return commands;
 }
 
+type ContextMessage = ContextEvent["messages"][number];
+
+/** True for OMP's plan approval prompt: the user prompt of a run after approval, or the synthetic developer message of an interactive approval. */
+function isPlanApproval(message: ContextMessage): boolean {
+	if (message.role !== "user" && message.role !== "developer") return false;
+	const { content } = message;
+	const text = typeof content === "string" ? content : content.find(part => part.type === "text")?.text;
+	return text?.startsWith(APPROVED_PLAN_PREFIX) ?? false;
+}
+
 /**
- * The title a tool call submits to OMP's `propose`: a direct `propose` call's `title`, or the argument of
- * `propose <slug>` (or `--title <slug>`) in a `bash` command. `null` when the call runs `propose` in a form this
- * cannot read (twice, other arguments, a slug the shell would expand, input from JSON, a file or stdin);
- * `undefined` when it does not run `propose`.
+ * `messages` with `text` appended to each of OMP's plan-mode instruction messages that no plan approval follows;
+ * undefined when they hold none. OMP before 19.2.0 keeps the instructions of an approved plan in the context.
+ */
+function withPlanModeText(messages: ContextMessage[], text: string): ContextMessage[] | undefined {
+	const approval = messages.findLastIndex(isPlanApproval);
+	let found = false;
+	const result = messages.map((message, index) => {
+		if (index < approval || message.role !== "custom" || message.customType !== PLAN_MODE_CONTEXT) return message;
+		found = true;
+		const { content } = message;
+		return { ...message, content: typeof content === "string" ? `${content}\n\n${text}` : [...content, { type: "text" as const, text }] };
+	});
+	return found ? result : undefined;
+}
+
+/** True when a `write` path names OMP's `xd://propose` device, also inside the hashline `[path#TAG]` header OMP's `write` unwraps. */
+function isProposeDevice(path: string): boolean {
+	const target = /^\[(.+?)(?:#[0-9A-Fa-f]{4})?\]$/.exec(path.trimEnd())?.[1] ?? path;
+	return /^xd:\/\/propose$/i.test(target.trim());
+}
+
+/**
+ * The title a tool call submits to OMP's `propose`: a direct `propose` call's `title`, the trimmed content of a `write`
+ * to `xd://propose`, or the argument of `propose <slug>` (or `--title <slug>`) in a `bash` command. `null` when the call
+ * proposes in a form this cannot read (a `write` without text content; in `bash`: twice, other arguments, a slug the
+ * shell would expand, input from JSON, a file or stdin); `undefined` when it does not propose.
  */
 function proposedTitle(toolName: string, input: unknown): string | null | undefined {
 	const fields = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
 	if (toolName === "propose") return typeof fields.title === "string" ? fields.title : null;
+	if (toolName === "write") {
+		const path = fields.path ?? fields.file_path;
+		if (typeof path !== "string" || !isProposeDevice(path)) return undefined;
+		return typeof fields.content === "string" ? fields.content.trim() : null;
+	}
 	if (toolName !== "bash" || typeof fields.command !== "string") return undefined;
 	const proposals = shellCommands(fields.command).filter(words => words[0] === "propose");
 	if (proposals.length === 0) return undefined;
@@ -175,10 +208,6 @@ function proposedTitle(toolName: string, input: unknown): string | null | undefi
 
 export default function deliveryExtension(pi: ExtensionAPI): void {
 	pi.on("before_agent_start", async (event, ctx) => {
-		if (inPlanMode(ctx)) {
-			if (!(await gitRoot(pi, ctx.cwd))) return undefined;
-			return { systemPrompt: [...event.systemPrompt, PLAN_FORMAT] };
-		}
 		const url = approvedPlanPath(event.prompt);
 		if (!url) return undefined;
 		const root = await gitRoot(pi, ctx.cwd);
@@ -221,6 +250,13 @@ export default function deliveryExtension(pi: ExtensionAPI): void {
 				attribution: "agent",
 			},
 		};
+	});
+
+	// The task format rides on OMP's plan-mode instructions, so `--plan-yolo` sessions get it too; only in a git repository.
+	pi.on("context", async (event, ctx) => {
+		const messages = withPlanModeText(event.messages, PLAN_FORMAT);
+		if (!messages || !(await gitRoot(pi, ctx.cwd))) return undefined;
+		return { messages };
 	});
 
 	pi.on("tool_call", async (event, ctx) => {
