@@ -12,7 +12,7 @@ implementer. Nothing here calls a model or asks anyone.
 Usage:
     route_task.py plan <root> <plan.md>   # JSON list, one entry per task
     route_task.py plan-findings <root> <plan.md>  # JSON {"findings": [...]}: items of "## Open review findings"
-    route_task.py check <root> <plan.md>  # JSON {"tasks": N, "problems": [...], "no_files": [...]}
+    route_task.py check <root> <plan.md>  # JSON {"tasks": N, "problems": [...], "no_files": [...], "debug": bool}
     route_task.py message <root> <plan.md> <N> [--open-findings]  # task commit with trailers
     route_task.py done <root> <plan.md>  # JSON delivered tasks, conflicts, base
     route_task.py testable <root> <base>  # JSON changed paths of <base>..HEAD that QA can exercise
@@ -29,6 +29,7 @@ import re
 import subprocess
 import sys
 from collections import Counter
+from collections.abc import Iterator
 from pathlib import Path
 
 AGENTS = {
@@ -62,6 +63,11 @@ EMPTY_COMMIT = re.compile(r"^\*\*Commit:\*\*[ \t]*$", re.MULTILINE)
 BACKTICKED = re.compile(r"`([^`]+)`")
 INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`)([^\n]*?)\1(?!`)")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$", re.MULTILINE)
+H1_HEADING = re.compile(r"^# \S", re.MULTILINE)
+DEBUG_TITLE = re.compile(r"^# Debug:[ \t]*\S", re.MULTILINE)
+DEBUG_SCOPE = re.compile(r"^\*\*Scope:\*\*[ \t]*(fix|analysis)[ \t]*\r?$", re.MULTILINE)
+DEBUG_SECTION_BOUNDARY = re.compile(r"^#{1,2} .*", re.MULTILINE)
+DEBUG_SECTIONS = ("## Problem", "## Initial research", "## Hypotheses to test", "## Reproduction")
 OPEN_FINDINGS_HEADING = "## Open review findings"
 FINDINGS_SECTION_END = re.compile(r"#{1,2}\s")
 LIST_ITEM = re.compile(r"[-*+][ \t]+\S")
@@ -277,6 +283,46 @@ def parse_plan(text: str) -> list[dict]:
     return tasks
 
 
+def _unfenced_matches(
+    pattern: re.Pattern[str], text: str, spans: list[tuple[int, int]]
+) -> Iterator[re.Match[str]]:
+    for match in pattern.finditer(text):
+        if not any(start <= match.start() < end for start, end in spans):
+            yield match
+
+
+def is_debug_plan(text: str) -> bool:
+    """Recognize a debug title on the first unfenced H1 of a plan without task headings."""
+    spans = fenced_spans(text)
+    first_h1 = next(_unfenced_matches(H1_HEADING, text, spans), None)
+    return (
+        first_h1 is not None
+        and DEBUG_TITLE.match(text, first_h1.start()) is not None
+        and next(_unfenced_matches(TASK_CANDIDATE, text, spans), None) is None
+    )
+
+
+def debug_plan_problems(text: str) -> list[str]:
+    """Report a debug plan's missing scope and missing or empty required sections."""
+    spans = fenced_spans(text)
+    problems = []
+    if next(_unfenced_matches(DEBUG_SCOPE, text, spans), None) is None:
+        problems.append("Debug plan: add a '**Scope:** fix' or '**Scope:** analysis' line.")
+
+    headings = list(_unfenced_matches(DEBUG_SECTION_BOUNDARY, text, spans))
+    sections: dict[str, bool] = {}
+    for index, heading in enumerate(headings):
+        name = heading.group().rstrip()
+        if name in DEBUG_SECTIONS:
+            end = headings[index + 1].start() if index + 1 < len(headings) else len(text)
+            sections[name] = sections.get(name, False) or bool(text[heading.end():end].strip())
+
+    problems.extend(f"Debug plan: add a '{name}' section." for name in DEBUG_SECTIONS if name not in sections)
+    problems.extend(f"Debug plan: the '{name}' section is empty." for name in DEBUG_SECTIONS
+                    if sections.get(name) is False)
+    return problems
+
+
 def plan_findings(text: str) -> list[str]:
     """List items of the plan's `## Open review findings` sections, which Plan Review writes.
 
@@ -318,13 +364,13 @@ def duplicate_tasks(tasks: list[dict]) -> list[str]:
 
 
 def check(root: Path, text: str) -> dict:
-    """Report plan errors in problems and tasks without a Files block in no_files."""
+    """Report plan errors, tasks without files, and whether the plan is for debugging."""
     tasks = parse_plan(text)
     fences = fenced_spans(text)
     problems = []
     no_files = []
-    for heading in TASK_CANDIDATE.finditer(text):
-        if not any(start <= heading.start() < end for start, end in fences) and not TASK_HEADING.fullmatch(heading.group()):
+    for heading in _unfenced_matches(TASK_CANDIDATE, text, fences):
+        if not TASK_HEADING.fullmatch(heading.group()):
             problems.append(f"Invalid task heading {heading.group()!r}. Use '### Task N: <title>' on one line.")
     for task in tasks:
         routed = route(root, task["paths"])
@@ -339,7 +385,10 @@ def check(root: Path, text: str) -> dict:
         elif routed["stack"] == "unknown":
             no_files.append(f'{label}: lists no files. Add a **Files:** block with "- Create|Modify|Test|Delete: `path`" lines.')
     problems.extend(duplicate_tasks(tasks))
-    return {"tasks": len(tasks), "problems": problems, "no_files": no_files}
+    debug = not tasks and is_debug_plan(text)
+    if debug:
+        problems.extend(debug_plan_problems(text))
+    return {"tasks": len(tasks), "problems": problems, "no_files": no_files, "debug": debug}
 
 
 def manifest_kinds(directory: Path) -> list[tuple[str, str]]:

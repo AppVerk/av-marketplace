@@ -30,6 +30,25 @@ VALID_PLAN = """# Orders Implementation Plan
 - [ ] **Step 1: Write the failing test**
 """
 
+DEBUG_PLAN = """# Debug: Orders endpoint returns an empty list
+
+**Scope:** fix
+
+## Problem
+The orders endpoint returns an empty list even when the customer has orders.
+
+## Initial research
+- The customer has orders. [source: the request]
+
+## Hypotheses to test
+1. The endpoint filters by the wrong customer. Test: Run the orders endpoint test with two customers.
+
+## Reproduction
+Run the orders endpoint test for a customer with orders.
+"""
+
+DEBUG_PLAN_WITHOUT_REPRODUCTION = DEBUG_PLAN.split("\n## Reproduction\n", 1)[0]
+
 SPLIT_PLAN = """# Orders Implementation Plan
 
 ### Task 1: Orders everywhere
@@ -275,17 +294,29 @@ class PlanModeTest(HookTest):
         path.write_text(text)
         return path
 
-    def exit_plan_mode(self, phase: str, path: Path) -> dict:
+    def exit_plan_mode(self, phase: str, path: Path, *, cwd: Path | None = None) -> dict:
         payload = {"hook_event_name": phase, "tool_name": "ExitPlanMode",
                    "tool_input": {"plan": path.read_text(), "planFilePath": str(path)}}
         if phase == "PostToolUse":
             payload["tool_response"] = {"plan": path.read_text(), "filePath": str(path)}
-        return self.hook(payload)
+        return self.hook(payload, cwd=cwd)
 
     def test_plan_mode_prompts_get_the_plan_format(self) -> None:
         output = self.hook({"hook_event_name": "UserPromptSubmit", "prompt": "Plan it", "permission_mode": "plan"})
         self.assertIn("### Task 1: <short title>", self.decision(output)[1])
         self.assertEqual(self.hook({"hook_event_name": "UserPromptSubmit", "prompt": "Do it"}), {})
+
+    def test_plan_mode_prompts_get_debug_triage(self) -> None:
+        output = self.hook({"hook_event_name": "UserPromptSubmit", "prompt": "Debug it", "permission_mode": "plan"})
+        text = self.decision(output)[1]
+        for expected in (
+            "# Planning or debugging",
+            "When the request says which plan to write",
+            "# Debug: <the problem in one line>",
+            "needs-plan",
+        ):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, text)
 
     def test_unroutable_tasks_block_the_plan(self) -> None:
         decision, _ = self.decision(self.exit_plan_mode("PreToolUse", self.plan_file(NO_FILES_PLAN)))
@@ -305,6 +336,58 @@ class PlanModeTest(HookTest):
         self.assertIn("1 task(s)", output.get("systemMessage", ""))
         self.assertIn(f"args `{path}`", self.decision(output)[1])
         self.assertEqual(self.exit_plan_mode("PostToolUse", self.plan_file("# Answer\n\nNo changes.\n")), {})
+
+    def test_an_approved_debug_plan_starts_the_debug_run(self) -> None:
+        path = self.plan_file(DEBUG_PLAN)
+        output = self.exit_plan_mode("PostToolUse", path)
+        self.assertEqual(output.get("systemMessage"), "Delivery: debug plan — starting the debug run.")
+        text = self.decision(output)[1]
+        self.assertIn("`delivery:debugging`", text)
+        self.assertIn(f"args `{path}`", text)
+
+    def test_a_complete_inline_crlf_debug_plan_allows_exit_plan_mode(self) -> None:
+        self.assertEqual(self.hook({
+            "hook_event_name": "PreToolUse",
+            "tool_name": "ExitPlanMode",
+            "tool_input": {"plan": DEBUG_PLAN.replace("\n", "\r\n")},
+        }), {})
+
+    def test_an_incomplete_debug_plan_blocks_exit_plan_mode(self) -> None:
+        path = self.plan_file(DEBUG_PLAN_WITHOUT_REPRODUCTION)
+        decision, reason = self.decision(self.exit_plan_mode("PreToolUse", path))
+        self.assertEqual(decision, "deny")
+        self.assertIn(f"Delivery debug plan check failed for {path}", reason)
+        self.assertIn("Debug plan: add a '## Reproduction' section.", reason)
+        self.assertIn("Fix these sections in the plan file, then call ExitPlanMode again.", reason)
+
+    def test_an_approved_incomplete_debug_plan_skips_the_debug_run(self) -> None:
+        path = self.plan_file(DEBUG_PLAN_WITHOUT_REPRODUCTION)
+        output = self.exit_plan_mode("PostToolUse", path)
+        self.assertIn("is a debug plan with errors", output.get("systemMessage", ""))
+
+    def test_writing_a_debug_plan_is_silent_and_does_not_remember_it(self) -> None:
+        self.assertEqual(self.write_plan(DEBUG_PLAN), {})
+        self.assertFalse((self.data / "sessions/session-a.json").exists())
+
+    def test_writing_an_incomplete_debug_plan_reports_missing_sections(self) -> None:
+        output = self.write_plan(DEBUG_PLAN_WITHOUT_REPRODUCTION)
+        text = self.decision(output)[1]
+        self.assertIn("Delivery debug plan check failed", text)
+        self.assertIn("Debug plan: add a '## Reproduction' section.", text)
+        self.assertFalse((self.data / "sessions/session-a.json").exists())
+
+    def test_an_approved_debug_plan_outside_git_skips_the_debug_run(self) -> None:
+        path = self.plan_file(DEBUG_PLAN)
+        output = self.exit_plan_mode("PostToolUse", path, cwd=self.tmp)
+        self.assertEqual(
+            output,
+            {"systemMessage": "Delivery skipped: not a git repository. The debug plan runs without the debug run."},
+        )
+
+    def test_a_debug_heading_with_a_task_starts_delivery(self) -> None:
+        path = self.plan_file(VALID_PLAN.replace("# Orders Implementation Plan", "# Debug: x", 1))
+        output = self.exit_plan_mode("PostToolUse", path)
+        self.assertIn("1 task(s)", output.get("systemMessage", ""))
 
 
 if __name__ == "__main__":

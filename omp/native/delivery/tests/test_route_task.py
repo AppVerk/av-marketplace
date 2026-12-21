@@ -408,7 +408,7 @@ class CheckTest(RoutingFixture):
         self.assertTrue(result["no_files"][0].startswith("Task 2 (Notes): lists no files"), result)
 
     def test_routable_plan_has_no_problems(self) -> None:
-        self.assertEqual(check(self.root, PLAN), {"tasks": 2, "problems": [], "no_files": []})
+        self.assertEqual(check(self.root, PLAN), {"tasks": 2, "problems": [], "no_files": [], "debug": False})
 
     def test_empty_task_title_does_not_consume_files_heading(self) -> None:
         plan = """### Task 1:
@@ -461,7 +461,7 @@ class CheckTest(RoutingFixture):
 **Commit:**
 ```
 """
-        self.assertEqual(check(self.root, plan), {"tasks": 1, "problems": [], "no_files": []})
+        self.assertEqual(check(self.root, plan), {"tasks": 1, "problems": [], "no_files": [], "debug": False})
 
     def test_malformed_numbered_heading_is_reported_beside_valid_task(self) -> None:
         plan = """### Task 1: Orders
@@ -478,8 +478,116 @@ class CheckTest(RoutingFixture):
     def test_non_task_headings_do_not_invalidate_research_plan(self) -> None:
         self.assertEqual(
             check(self.root, "# Research\n\n### Task queue\n\n### Task runner\n"),
-            {"tasks": 0, "problems": [], "no_files": []},
+            {"tasks": 0, "problems": [], "no_files": [], "debug": False},
         )
+
+
+DEBUG_PLAN = """# Debug: Invoice total is a cent low
+
+**Scope:** fix
+
+## Problem
+An invoice total is a cent lower than the sum of its line items.
+
+## Initial research
+- The reported difference is one cent. [source: the request]
+
+## Hypotheses to test
+1. The total is rounded before adding tax. Test: compare the intermediate totals.
+
+## Reproduction
+unknown
+"""
+
+
+class DebugPlanTest(RoutingFixture):
+    def test_complete_debug_plan_passes_check(self) -> None:
+        for scope in ("fix", "analysis"):
+            for newline in ("\n", "\r\n"):
+                with self.subTest(scope=scope, newline=newline):
+                    plan = DEBUG_PLAN.replace("**Scope:** fix", f"**Scope:** {scope}").replace("\n", newline)
+                    result = check(self.root, plan)
+                    self.assertIs(result["debug"], True)
+                    self.assertEqual(result, {"tasks": 0, "problems": [], "no_files": [], "debug": True})
+
+    def test_missing_scope_and_section_and_empty_section_are_reported_in_order(self) -> None:
+        plan = DEBUG_PLAN.replace("**Scope:** fix", "").replace(
+            "An invoice total is a cent lower than the sum of its line items.", " \t"
+        ).replace("## Reproduction\nunknown\n", "")
+        result = check(self.root, plan)
+        self.assertIs(result["debug"], True)
+        self.assertEqual(result["problems"], [
+            "Debug plan: add a '**Scope:** fix' or '**Scope:** analysis' line.",
+            "Debug plan: add a '## Reproduction' section.",
+            "Debug plan: the '## Problem' section is empty.",
+        ])
+
+        write(self.root, "invalid-debug-plan.md", plan)
+        cli = self.run_router("check", str(self.root), "invalid-debug-plan.md")
+        self.assertEqual(cli.returncode, 0, cli.stderr)
+        self.assertEqual(json.loads(cli.stdout), result)
+
+    def test_whitespace_only_section_is_empty_with_crlf(self) -> None:
+        plan = DEBUG_PLAN.replace("## Reproduction\nunknown\n", "## Reproduction\n \t\n")
+        self.assertEqual(check(self.root, plan.replace("\n", "\r\n"))["problems"], [
+            "Debug plan: the '## Reproduction' section is empty.",
+        ])
+
+    def test_debug_title_with_valid_task_is_a_task_plan(self) -> None:
+        plan = """# Debug: x
+
+### Task 1: Correct the invoice total
+**Files:**
+- Modify: `backend/app/orders.py`
+"""
+        result = check(self.root, plan)
+        self.assertIs(result["debug"], False)
+        self.assertEqual(result["tasks"], 1)
+        self.assertEqual(result["problems"], [])
+
+    def test_malformed_task_candidate_still_prevents_debug_detection(self) -> None:
+        result = check(self.root, "# Debug: x\n\n### Task 1\n")
+        self.assertIs(result["debug"], False)
+        self.assertEqual(result["problems"], [
+            "Invalid task heading '### Task 1'. Use '### Task N: <title>' on one line.",
+        ])
+
+    def test_requires_the_first_unfenced_h1_to_have_a_debug_title(self) -> None:
+        for plan in (
+            "# Plan\n\n# Debug: x\n",
+            "```markdown\n# Debug: x\n```\n",
+            "# Debug report: x\n",
+            "# Debug: \t\nA description on the next line.\n",
+        ):
+            with self.subTest(plan=plan):
+                result = check(self.root, plan)
+                self.assertIs(result["debug"], False)
+                self.assertEqual(result["problems"], [])
+
+    def test_fenced_heading_is_content_not_structure(self) -> None:
+        plan = "~~~markdown\n# Plan\n### Task 1: Example\n~~~\n" + DEBUG_PLAN.replace(
+            "## Reproduction\nunknown\n", "## Reproduction \t\n```sh\n## Comment\nreproduce\n```\n"
+        )
+        self.assertEqual(check(self.root, plan), {"tasks": 0, "problems": [], "no_files": [], "debug": True})
+
+    def test_fenced_scope_and_required_heading_do_not_count(self) -> None:
+        plan = DEBUG_PLAN.replace("**Scope:** fix", "```\n**Scope:** fix\n```").replace(
+            "## Reproduction\nunknown\n", "~~~markdown\n## Reproduction\nunknown\n~~~\n"
+        )
+        self.assertEqual(check(self.root, plan)["problems"], [
+            "Debug plan: add a '**Scope:** fix' or '**Scope:** analysis' line.",
+            "Debug plan: add a '## Reproduction' section.",
+        ])
+
+    def test_existing_task_problems_are_unchanged(self) -> None:
+        result = check(self.root, SPLIT_PLAN)
+        self.assertIs(result["debug"], False)
+        self.assertEqual(result["problems"], [
+            "Task 1 (Orders): touches several stacks (python: backend/app/orders.py; "
+            "frontend: web/src/api.ts). Split it into one task per stack.",
+            "Task 2 appears 2 times. Number tasks 1, 2, 3… once each.",
+        ])
+
 
 class LayoutTest(RoutingFixture):
     def test_stacks_and_framework_evidence(self) -> None:
@@ -519,7 +627,7 @@ class CliTest(RoutingFixture):
         write(self.root, "empty-plan.md", "# Nothing here\n")
         result = self.run_router("check", str(self.root), "empty-plan.md")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout), {"tasks": 0, "problems": [], "no_files": []})
+        self.assertEqual(json.loads(result.stdout), {"tasks": 0, "problems": [], "no_files": [], "debug": False})
 
     def test_check_cli_separates_tasks_without_files(self) -> None:
         write(self.root, "notes-plan.md", """### Task 1: Notes

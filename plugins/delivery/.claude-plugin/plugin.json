@@ -1,5 +1,5 @@
 {
   "name": "delivery",
-  "description": "Delivers implementation plans task by task: picking subagent-driven execution for a Superpowers plan, or approving a plan in plan mode, sends each task to the developer agent that owns it, where it is reviewed and committed; then the plan's verification, QA when the change is testable, a full code review run and a change overview for the reviewer.",
-  "version": "0.12.1"
+  "description": "Delivers implementation plans task by task: picking subagent-driven execution for a Superpowers plan, or approving a plan in plan mode, sends each task to the developer agent that owns it, where it is reviewed and committed; then the plan's verification, QA when the change is testable, a full code review run and a change overview for the reviewer. A bug whose cause is not yet confirmed goes through a debug run first: evidence, a reproduction and tested hypotheses, then a fix only if you choose it.",
+  "version": "0.13.0"
 }

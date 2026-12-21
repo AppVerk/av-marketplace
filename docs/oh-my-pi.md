@@ -2,7 +2,7 @@
 
 Most OMP plugins are generated from the same sources as their Claude Code editions. The OMP column of [Available Plugins](../README.md#available-plugins) shows which plugins it contains. Plan Review exists only in OMP; Delivery's OMP edition is written for OMP instead of generated from its Claude Code edition:
 
-- [Delivery](plugins/delivery.md) delivers an approved plan-mode plan task by task: each task goes to the developer agent that owns its files, is reviewed, and gets its own commit. Delivery then runs verification, QA on testable changes, a code review and a change overview for the reviewer.
+- [Delivery](plugins/delivery.md) delivers an approved plan-mode plan task by task: each task goes to the developer agent that owns its files, is reviewed, and gets its own commit. Delivery then runs verification, QA on testable changes, a code review and a change overview for the reviewer. Approving a [debug plan](plugins/delivery.md#debug-plan) starts a debug run first.
 - [Plan Review](plugins/plan-review.md) has a second model review every plan-mode plan before it reaches the approval dialog.
 
 ## Installation

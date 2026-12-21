@@ -42,6 +42,12 @@ jobs:
       - name: Test delivery router
         run: python3 omp/native/delivery/tests/test_route_task.py
 
+      - name: Test the debug report engine
+        run: python3 omp/native/delivery/tests/test_debug_report.py
+
+      - name: Test the debug acceptance fixture
+        run: python3 omp/native/delivery/tests/test_debug_fixture.py
+
       - name: Test delivery hooks for Claude Code
         run: python3 plugins/delivery/tests/test_delivery_hook.py
 

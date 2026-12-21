@@ -24,6 +24,24 @@ const validPlan = `# Plan
 
 Update the guide.
 `;
+const debugPlan = `# Debug: Invoice total is a cent low
+
+**Scope:** fix
+
+## Problem
+The invoice total is one cent below the expected amount.
+
+## Initial research
+- The total is low only for invoices with fractional-cent line amounts. [source: request]
+
+## Hypotheses to test
+1. Rounding each line before summing loses a cent. Test: compare the total from rounding before and after the sum.
+
+## Reproduction
+Run the invoice totals regression test.
+`;
+const incompleteDebugPlan = debugPlan.slice(0, debugPlan.indexOf("## Reproduction\n"));
+
 let root: string;
 let artifacts: string;
 let ctx: ExtensionContext;
@@ -98,6 +116,19 @@ test("propose blocks an unroutable plan, as a tool, a bash command or a write to
 		expect(await callHook("tool_call", { toolName: "write", input })).toBeUndefined();
 });
 
+test("propose blocks a debug plan without a required section", async () => {
+	writeFileSync(join(artifacts, "local", "bug-plan.md"), incompleteDebugPlan);
+	const result = await callHook("tool_call", { toolName: "propose", input: { title: "bug" } });
+	expect(result).toEqual({
+		block: true,
+		reason: [
+			"Delivery debug plan check failed for local://bug-plan.md:",
+			"- Debug plan: add a '## Reproduction' section.",
+			"Fix these sections in the plan file, then submit the slug to `propose` again.",
+		].join("\n"),
+	});
+});
+
 test("a bash command that runs propose in a form the check cannot read is blocked; other commands pass", async () => {
 	writeFileSync(join(artifacts, "local", "feature-plan.md"), validPlan);
 	const unreadable = ["propose feature; propose other", `propose -j '{"title": "feature"}'`, "propose @title.txt", "propose", "propose $SLUG", 'propose "$(cat title.txt)"', "propose `cat title.txt`", 'propose --title="$SLUG"'];
@@ -121,6 +152,8 @@ test("in a git repository the task format joins OMP's plan-mode instructions, al
 	const user = { role: "user", content: "Plan the change.", timestamp: 2 };
 	const result = (await callHook("context", { messages: [planMode, user] })) as { messages: { content: unknown }[] };
 	expect(result.messages[0].content).toStartWith("Plan mode active.\n\n# Delivery plans\n");
+	expect(result.messages[0].content).toContain("# Planning or debugging");
+	expect(result.messages[0].content).toContain("When the request says which plan to write");
 	expect(result.messages[1]).toEqual(user);
 	expect(await callHook("context", { messages: [user] })).toBeUndefined();
 	rmSync(join(root, ".git"), { recursive: true });
@@ -189,6 +222,33 @@ test("approved OMP prompt hands an existing task plan to delivery", async () => 
 	expect(result.message.content).toContain(`PLAN_SOURCE: ${url}`);
 	expect(result.message.content).toContain(`PLAN_FILE: ${join(artifacts, "local", "feature-plan.md")}`);
 	expect(notifications).toContain("Delivery: 1 task(s) — starting the delivery run.");
+});
+
+test("approved OMP prompt hands a debug plan to the debug run", async () => {
+	const url = "local://bug-plan.md";
+	const file = join(artifacts, "local", "bug-plan.md");
+	writeFileSync(file, debugPlan);
+	const prompt = approvedPlanPrompt.replaceAll("{{planFilePath}}", url).replace("{{planContent}}", debugPlan);
+	const result = await callHook("before_agent_start", { prompt, systemPrompt: [] }) as { message: { customType: string; content: string; display: boolean; attribution: string } };
+	expect(result?.message.customType).toBe("delivery-debug-run");
+	expect(result.message.content).toContain("`read skill://delivery:debugging`");
+	expect(result.message.content).toContain(`- DEBUG_SOURCE: ${url}\n`);
+	expect(result.message.content).toContain(`- PLAN_FILE: ${file}\n`);
+	expect(result.message.display).toBe(true);
+	expect(result.message.attribution).toBe("agent");
+	expect(notifications).toEqual(["Delivery: debug plan — starting the debug run."]);
+	expect(notificationLevels).toEqual(["info"]);
+});
+
+test("approval warns and skips a debug plan with errors", async () => {
+	const url = "local://bug-plan.md";
+	writeFileSync(join(artifacts, "local", "bug-plan.md"), incompleteDebugPlan);
+	const prompt = approvedPlanPrompt.replaceAll("{{planFilePath}}", url).replace("{{planContent}}", incompleteDebugPlan);
+	expect(await callHook("before_agent_start", { prompt, systemPrompt: [] })).toBeUndefined();
+	expect(notifications).toEqual([
+		`Delivery skipped: ${url} is a debug plan with errors: Debug plan: add a '## Reproduction' section. The plan runs without the debug run.`,
+	]);
+	expect(notificationLevels).toEqual(["warning"]);
 });
 
 test("approved task-free plan does not start delivery", async () => {

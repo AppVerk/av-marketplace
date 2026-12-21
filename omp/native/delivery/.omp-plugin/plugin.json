@@ -1,6 +1,6 @@
 {
   "name": "delivery",
-  "version": "0.12.1",
-  "description": "Delivers approved plan-mode plans: each task goes to the developer agent that owns its files, is reviewed and committed, then the plan's verification, QA when the change is testable, the full code review run and a change overview for the reviewer.",
+  "version": "0.13.0",
+  "description": "Delivers approved plan-mode plans: each task goes to the developer agent that owns its files, is reviewed and committed, then the plan's verification, QA when the change is testable, the full code review run and a change overview for the reviewer. A bug whose cause is not yet confirmed goes through a debug run first: evidence, a reproduction and tested hypotheses, then a fix only if you choose it.",
   "category": "development"
 }
