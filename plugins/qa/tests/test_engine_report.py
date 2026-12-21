@@ -139,6 +139,27 @@ class ReportTests(unittest.TestCase):
     def summary(self) -> str:
         return self.invoke("summary", "--run", self.run["run"])
 
+    def test_report_repeats_open_coverage_items_from_plan(self) -> None:
+        lines = [
+            "- [accepted] src/app.py: DELETE /items has no scenario. Fix: Add a BE scenario. — src/app.py:3 changes it.",
+            "- [declined] BE-01: No 401 edge. Fix: Add a 401 edge. — The route is public (src/app.py:1).",
+        ]
+        self.plan.write_text(
+            PLAN + "\n## Open coverage items\n\n"
+            "Concerns the last plan review left open, with the planner's decision on each. Testers do not run this section.\n\n"
+            + "\n".join(lines) + "\n",
+            encoding="utf-8",
+        )
+        self.start()
+        self.ingest()
+        self.cli("issues", "--run", self.run["run"])
+
+        self.render([])
+
+        report = self.text()
+        self.assertIn("\n\n## Open coverage items\n" + "\n".join(lines) + "\n\n## Issues Found\n", report)
+        self.assertNotIn("Testers do not run this section", report)
+
     def test_generated_all_skip_summary_and_adopted_provenance(self) -> None:
         self.put(CONFIG.replace('fix = "approve"', 'fix = "approve"\nmutations = "deny"'), ".av/config.toml")
         self.plan.write_text("# Test Plan\n## BE Test Scenarios" + PLAN.split("## BE Test Scenarios", 1)[1].replace("GET /", "POST /"))

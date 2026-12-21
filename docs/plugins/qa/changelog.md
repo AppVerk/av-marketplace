@@ -2,6 +2,22 @@
 
 This page lists user-visible changes per release.
 
+## 3.4.1: resume plan reviews and stop at the first round without a blocker
+
+A QA plan review now ends at the first round that finds no blocker. Its concerns no longer send the plan back to the planner: the planner checks each one against the repository and records it as `accepted` (the plan leaves that gap uncovered in this run) or `declined` with its reason, without changing the scenarios, so testers run the plan the reviewer checked. The plan's `Review:` is `open`. A round with a blocker still goes back to the planner, who resolves its blockers and concerns, and the review still stops after three rounds.
+
+The concerns and the planner's decisions are listed in a `## Open coverage items` section at the end of the plan, written by the new `--open-items` option of the engine command `plan review`, and the QA report repeats them in a section of the same name before `## Issues Found`. `/qa:create-plan` and `/qa:run` print them with the review outcome. Open concerns still never stop `/qa:run`, so Delivery is unchanged.
+
+### Plan identity and reasons a run did not start
+
+`/qa:create-plan` includes `QA plan: <path> sha256=<hash> review=<state>` in its final answer. When `/qa:run` stops before starting tests, it includes the latest saved identity if available and prints `QA not run: <cause>` before the stop message. A generated plan with nothing to test still gets its own message without a cause line.
+
+If a session is interrupted before the assistant prints the line, a runner can read `marker` from the last successful `plan identity` or `plan review` result for that plan and check the hash against the file. See [Lines for automation](../qa.md#lines-for-automation) for review states, causes and retry advice.
+
+A plan's `## Source` now includes `Review:` and `Changed files:`. The planner writes `Review: draft`; when the review ends, the new engine command `plan review` records `approved`, `open` (concerns only), `blocked` (an unresolved review blocker, distinct from a `BLK-NN` defect) or `unreviewed`. The new `plan identity` command reports the plan's path, SHA-256 hash and review state. `Changed files:` lists the paths changed in the diff, which a resumed review uses to check coverage.
+
+When `/qa:run <plan>` selects a plan marked `draft`, `blocked` or `unreviewed`, it first finishes the review in up to three rounds without drafting a new plan, then treats the plan as generated in this invocation. If a blocker remains, choose **Run anyway** or **Stop and fix the plan with /qa:create-plan**; a headless run stops. Plans without `Review:`, including older and hand-written plans, still run as written.
+
 ## 3.2.1: browser guide for OMP 19.1
 
 In OMP, the testers and the plan-authoring probe read the `browser` guide at `help://eval/browser`, where OMP 19.1.0 moved it from `xd://eval/browser`. QA's OMP edition therefore needs OMP 19.1.0 or newer. The Claude Code edition is unchanged.

@@ -18,7 +18,7 @@ description: Test report format with QA-XXX issue IDs compatible with code-revie
 
 For `/qa:run`, the engine renders reports through its `report` subcommand; the format below is the contract it implements. The model supplies sanitized issue prose using engine-assigned QA IDs, never edits the report or sidecar by hand, and relays the engine's `summary` for the final result and Coverage.
 
-Every test report MUST follow this structure. `## Setup gaps` is conditional: include it only when a main flow or edge case returns NEED_INFO; omit the section entirely when there are no gaps:
+Every test report MUST follow this structure. `## Setup gaps` is conditional: include it only when a main flow or edge case returns NEED_INFO; omit the section entirely when there are no gaps. `## Open coverage items` is conditional too: the engine includes it only when the plan has that section:
 
 ~~~markdown
 # Test Report: <title>
@@ -35,6 +35,9 @@ Every test report MUST follow this structure. `## Setup gaps` is conditional: in
 - service: `http://127.0.0.1:8000` — BE-04
 - tool: `psql` — BE-08
 - fixture: `fixtures/resume.pdf` — BE-05 (edge 2)
+
+## Open coverage items
+- [accepted|declined|undecided] <location>: <issue> Fix: <fix> — <planner's note>
 
 ## Issues Found
 
@@ -226,6 +229,10 @@ For `/qa:run`, a BE feature main flow expecting 2xx but returning 401/403 is alw
 Place directly after `## Summary` and before `## Issues Found` when any scenario or edge case returns NEED_INFO, **even if a FAIL edge/main flow wins the scenario verdict**. One bullet per kind: `- <kind>: \`<identifier>\`, \`<identifier>\` — <scenario IDs, e.g. BE-01 (edge 2)>`. Include only names/URLs, never values. No `### [SEVERITY]` headings and no `---` separators in this section. Omit it entirely if no gaps exist.
 
 Service gaps name the unreachable target origin (for example, `service: http://127.0.0.1:8000`); the engine's `summary` points to `env.targets` and `env.services` for the fix. Tool gaps name unavailable tools (`tool: psql`), and fixture gaps name fixtures the app cannot create (`fixture: fixtures/resume.pdf`). Missing user, value, target or store configuration is a `plan check` gap to resolve before dispatch, not a runtime NEED_INFO credential gap. Credential unlock hints name `qa.users.<user>.<email|password|id>` only for configured users, `env.stores` for native store-client names or their `STORE_<NAME>_<CLIENT>` forms, and `env.values.<name>` for all other names, including unrecognised `<X>_EMAIL|PASSWORD|ID` names; they never include values. Scenario preconditions create ordinary application data; do not treat an assumed seed account or record as a missing fixture.
+
+## Open coverage items (conditional)
+
+Place after `## Setup gaps`, or after `## Summary` when there are no gaps, and before `## Issues Found` when the plan has an `## Open coverage items` section. The engine copies that section's `- ` lines verbatim: the concerns the plan review left open, each with the planner's decision. They are not test results and get no QA ID. No `### [SEVERITY]` headings and no `---` separators in this section. Omit it when the plan has no such section.
 
 ---
 
