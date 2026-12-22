@@ -18,6 +18,25 @@ hand-offs are automatic — where one needs your input, the stage says so.
 See [Installation & Optional Tools](installation.md) for the optional
 scanners and linters the plugins auto-detect.
 
+## Planning or debugging
+
+Claude Code can use plan mode or brainstorm a spec with Superpowers before writing a plan. OMP uses plan mode with [Plan Review](plugins/plan-review.md). Plan mode is read-only: it can find a cause already clear in the code, but it cannot reproduce a bug to confirm a suspected cause.
+
+| Start | Who picks the path | What follows |
+|---|---|---|
+| Plan mode in Claude Code or OMP, including the Kanban runner's planning step | The planner triages the request. You see the choice in the approval dialog (on the card in the runner) and can reject it. | A `# Debug: …` plan starts a debug run. A plan with `### Task` headings starts regular Delivery. A task-free plan that is not a debug plan, such as research or an answer, runs without Delivery. |
+| `/delivery:debug <problem>` | You | Starts a debug run directly, without plan mode or Plan Review. A request that does not describe a defect ends as `needs-plan` with `Not a defect: …` in Handoff. |
+| Superpowers in Claude Code (brainstorming → `writing-plans`) | You, by choosing brainstorming | Runs the regular flow without triage. Delivery adds only its task-format rules. |
+| A regular prompt without plan mode or a command | The harness does not choose | No automatic Delivery hand-off. In Claude Code, Superpowers' `systematic-debugging` skill can activate on its own. |
+
+An explicit request to write a debug plan or plan a change overrides triage. If the Kanban runner's planning prompt requires `### Task` headings, it must allow debug plans before triage can choose one there.
+
+To go from planning to debugging, approve the debug plan that triage selected or that you requested. Delivery gathers evidence, tries to reproduce the bug and tests hypotheses one at a time. It records the results in `docs/debugging/`. After confirming the cause, it asks what to do: `Fix it`, `End with the analysis` or `Plan a broader change`.
+
+`Fix it` hands the report to Delivery as a one-task plan in the same run. Delivery verifies the fix, then runs Stages 4–5 below itself (QA when the change is testable, followed by code review). To go back to planning from a `needs-plan` report, enter plan mode and send `Plan the change described in <REPORT>`. Triage writes a task plan from the report's Handoff without repeating the diagnosis.
+
+See [Delivery: Debugging](plugins/delivery.md#debugging) for the plan format, report outcomes and stop conditions.
+
 ## The cycle
 
 ![From plan to pull request: one flow for Claude Code and Oh My Pi. Writing the plan includes, in Claude Code with superpowers, a spec checked by /superutils:spec-review; Plan Review is tagged Oh My Pi only. Then one Delivery pipeline of routing, implementation, task review and commits, followed by verification, QA, code review and the fixes you choose, or that after_review = "fix-all" runs automatically.](assets/harness-flow.png)
@@ -174,6 +193,7 @@ with pushes guarded by the plugin; feedback analysis persisted by
 | 1. Idea → Spec | superpowers *(external)* | brainstorm with Claude | `docs/superpowers/specs/*.md` |
 | 2. Spec review | superutils | `/superutils:spec-review` | `docs/superpowers/specs/reviews/*` |
 | 3. Plan & implement | delivery or frontend/php/python-developer (or superpowers) | superpowers plan → subagent-driven execution (Delivery), or `CLAUDE.md` note → `developer` agent (or `/develop <task>`) | code on the branch |
+| Debug | delivery | approve a debug plan, or `/delivery:debug <problem>` | `docs/debugging/*.md`, then the Delivery artifacts when you fix |
 | 4. QA | qa | `/qa:run` (or `/qa:create-plan` first); Delivery runs it for testable deliveries | `.av/config.toml`, `docs/testing/plans/*`, `docs/testing/reports/*` |
 | 5. Code review | code-review | `/review`, then `/fix` · `/fix-report` · `/fix-all` · `/overview` | `docs/reviews/*`, `docs/reviews/overviews/*` |
 | 6. Commit & PR | commit | `/commit` | commits (PR opened manually) |

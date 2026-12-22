@@ -245,7 +245,7 @@ Delivery of <PLAN_PATH> on branch <BRANCH>. One task per agent; the orchestrator
 ```
 
 1. `TASK_BASE=$(git rev-parse HEAD)`.
-2. **Implement.** Dispatch `AGENT` with the **Implementer template**.
+2. **Implement.** Dispatch `AGENT` with the **Implementer template**. When the plan starts with `# Debug report:` and the task lists a `Test:` file, append the **Regression check** below to the assignment. Before staging, require the implementer's report to give the command and the failure it observed for the reported symptom before changing production code. If either is missing or the failure was unrelated, print `Delivery stopped: the regression test did not demonstrate the defect before the fix.` and return `stopped`. Neither the earlier reproduction nor a later run against old code counts.
 3. **Stage.** First run `CURRENT_BRANCH=$(git branch --show-current)`. If `CURRENT_BRANCH` differs from `BRANCH`, print `Delivery stopped: expected branch <BRANCH>, current branch <CURRENT_BRANCH or detached HEAD>.` and return result `stopped` without resetting or staging. If `git rev-parse HEAD` differs from `TASK_BASE`, the agent committed: run `git reset --soft "$TASK_BASE"`. Then run `git add -A`.
 4. **Nothing to review?** If `git diff --cached --quiet` succeeds (no changes), or the report's `**Status:**` line contains `❌`, use the `ask` tool:
    - question: `Task <N> produced <no changes | a ❌ Failed report>. What now?`
@@ -288,6 +288,12 @@ and add this rule after the others:
 
 ```
 - Before you follow the task's steps, apply each open review finding about this task to the task: the finding's fix amends the task's steps, commands, files and signatures, unless the code shows that the finding does not hold. Do not apply a finding whose fix needs files of a stack that this task's files do not belong to (Delivery routes `.py` files to Python, `.php` files to PHP, and TypeScript, JavaScript and CSS files to the frontend when the nearest manifest above them is a `package.json` that depends on React; other files belong to no stack). Leave findings about other tasks alone. In your report, list each finding about this task as applied, or as not applied with the reason; for a finding you did not apply because of its stack, name that stack.
+```
+
+### Regression check
+
+```
+After writing the regression test and BEFORE editing production code, run the Regression test command from the plan's Verification section yourself. Continue only if the new test fails for the reported reason. If it passes, cannot run or fails for another reason, stop without implementing the fix and report Failed. Include the command and the actual pre-fix failure in your report. The orchestrator runs Verification separately after the fix.
 ```
 
 ### Reviewer template

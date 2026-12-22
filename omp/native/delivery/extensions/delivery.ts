@@ -2,6 +2,8 @@
  * Delivery extension: plan mode → delivery.
  *
  * - Plan mode in a git repository: appends the delivery task format to OMP's plan-mode instructions, the `plan-mode-context` message OMP adds to the model's context on every plan-mode turn, `--plan-yolo` sessions included.
+ * - Plan mode triage picks a task plan or a debug plan. `propose` checks debug plans, and
+ *   approving a valid one starts the Debug run of skill://delivery:debugging instead of delivery.
  * - `propose` (the tool, the command in `bash`, or a `write` of the slug to `xd://propose`): rejects a plan whose `### Task` blocks the router cannot route.
  * - Plan approval (the interactive "Plan approved." prompt): when the plan has `### Task`
  *   headings, adds a message that hands it to the Delivery run of skill://delivery:orchestration.
@@ -14,7 +16,7 @@ import { resolveLocalUrlToPath } from "@oh-my-pi/pi-coding-agent/internal-urls/l
 import { normalizePlanTitle, planFileUrlForSlug } from "@oh-my-pi/pi-coding-agent/plan-mode/approved-plan";
 
 const ROUTER = path.join(import.meta.dir, "..", "scripts", "route_task.py");
-type PlanCheck = { tasks: number; problems: string[]; no_files: string[] };
+type PlanCheck = { tasks: number; problems: string[]; no_files: string[]; debug: boolean };
 // The first line and the plan tag of OMP's plan approval prompt (pi-coding-agent's
 // src/prompts/system/plan-mode-approved.md), inlined because the compiled omp binary serves
 // extensions only the code modules of @oh-my-pi/*. tests/delivery.test.ts builds its
@@ -51,7 +53,36 @@ Rules:
 - Each task stands alone: its agent implements only that task. Name the functions, types and signatures that later tasks rely on.
 - Inside a task use no \`##\` or \`###\` headings outside fenced code blocks; the next one ends the task.
 - Submitting the slug to \`propose\` checks these rules and lists every violation.
-- A plan that changes no files (research, analysis, an answer) has no \`### Task\` headings and runs without delivery.`;
+
+# Planning or debugging
+
+Read the request, error, relevant code and recent changes. Do not run the program or reproduce the bug in plan mode. Use the first matching rule:
+
+1. When the request says which plan to write (a debug plan or a task plan), write that plan.
+2. If the user only wants to know why something went wrong, write a \`# Debug:\` plan with \`**Scope:** analysis\`, even if the cause is obvious. "Explain why" and "do not change code" for a reported defect call for diagnosis, not a standalone answer. Put observations in Initial research and leave experiments for the approved run.
+3. For a change from a named \`docs/debugging/\` report with \`**Outcome:** needs-plan\`, write a task plan for its \`## Handoff\`. Reuse the Evidence and Root cause.
+4. For a defect (wrong output, error, crash, failing test or CI job, regression or slowdown), write a debug plan unless the code confirms the cause. For a confirmed cause, write a task plan starting with a failing regression test.
+5. For new or changed behavior, write a task plan. Other research or answers that change no files have no \`### Task\` headings and run without Delivery.
+
+A debug plan has no \`### Task\` headings and exactly this shape:
+
+# Debug: <the problem in one line>
+
+**Scope:** fix
+
+## Problem
+<what happens, what was expected, where; quote error messages exactly>
+
+## Initial research
+- <a fact you read> [source: <path:line, the request or a log>]
+
+## Hypotheses to test
+1. <a cause, stated so that one test can refute it>. Test: <the command or experiment that would show it>
+
+## Reproduction
+<the command, test or steps the debug run tries first, or "unknown">
+
+Replace \`**Scope:** fix\` with \`**Scope:** analysis\` for diagnosis only. Keep the English headings even in another language. Approving a debug plan starts a report in \`docs/debugging/\`, not a fix. Delivery asks before changing code.`;
 
 async function gitRoot(pi: ExtensionAPI, cwd: string): Promise<string | undefined> {
 	try {
@@ -222,11 +253,35 @@ export default function deliveryExtension(pi: ExtensionAPI): void {
 		}
 		let tasks: number;
 		let problems: string[];
+		let debug: boolean;
 		try {
-			({ tasks, problems } = await checkPlan(pi, root, file));
+			({ tasks, problems, debug } = await checkPlan(pi, root, file));
 		} catch (error) {
 			ctx.ui.notify(`Delivery skipped: plan check failed for ${url}: ${String(error)}. The plan runs without delivery.`, "warning");
 			return undefined;
+		}
+		if (tasks === 0 && debug) {
+			if (problems.length > 0) {
+				ctx.ui.notify(`Delivery skipped: ${url} is a debug plan with errors: ${problems.join(" ")} The plan runs without the debug run.`, "warning");
+				return undefined;
+			}
+			ctx.ui.notify("Delivery: debug plan — starting the debug run.", "info");
+			return {
+				message: {
+					customType: "delivery-debug-run",
+					content: [
+						"<critical>",
+						"This approved plan is a debug plan: Delivery starts its debug run. This replaces the instruction above to execute the plan step by step yourself. Do not change project files yourself: the run reproduces the problem, tests the hypotheses and asks before any fix.",
+						"",
+						"`read skill://delivery:debugging` and run its **Debug run** section with:",
+						`- DEBUG_SOURCE: ${url}`,
+						`- PLAN_FILE: ${file}`,
+						"</critical>",
+					].join("\n"),
+					display: true,
+					attribution: "agent",
+				},
+			};
 		}
 		if (tasks === 0) {
 			if (problems.length > 0)
@@ -252,7 +307,7 @@ export default function deliveryExtension(pi: ExtensionAPI): void {
 		};
 	});
 
-	// The task format rides on OMP's plan-mode instructions, so `--plan-yolo` sessions get it too; only in a git repository.
+	// Triage and the task format ride on OMP's plan-mode instructions, including in `--plan-yolo` sessions.
 	pi.on("context", async (event, ctx) => {
 		const messages = withPlanModeText(event.messages, PLAN_FORMAT);
 		if (!messages || !(await gitRoot(pi, ctx.cwd))) return undefined;
@@ -288,9 +343,11 @@ export default function deliveryExtension(pi: ExtensionAPI): void {
 		return {
 			block: true,
 			reason: [
-				`Delivery plan check failed for ${url}:`,
+				result.debug ? `Delivery debug plan check failed for ${url}:` : `Delivery plan check failed for ${url}:`,
 				...violations.map(problem => `- ${problem}`),
-				"Fix these tasks in the plan file, then submit the slug to `propose` again.",
+				result.debug
+					? "Fix these sections in the plan file, then submit the slug to `propose` again."
+					: "Fix these tasks in the plan file, then submit the slug to `propose` again.",
 			].join("\n"),
 		};
 	});

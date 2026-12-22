@@ -6,7 +6,7 @@ from stdin and acts on `hook_event_name` and `tool_name`:
 
 - PostToolUse on Write, Edit or MultiEdit of a plan (a Markdown file in a
   `plans` directory, or one with valid `### Task N: <title>` headings): runs
-  the plan check, tells Claude every problem, and records the plan for this session.
+  the plan check, tells Claude every problem, and records non-debug plans for this session.
 - PreToolUse on the Skill `superpowers:writing-plans`: adds Delivery's task
   rules to the plan Superpowers is about to write.
 - PreToolUse on the Skill `superpowers:subagent-driven-development`: when the
@@ -19,11 +19,13 @@ from stdin and acts on `hook_event_name` and `tool_name`:
   without a **Files:** block.
 - PostToolUse on ExitPlanMode: hands an approved plan with tasks to the
   Delivery run.
+- Debug plans: UserPromptSubmit adds triage in plan mode, and ExitPlanMode
+  checks the debug plan before approval and starts the debug run after approval.
 
-Outside a git repository, an approved plan with a task-like `### Task`
-heading gets a skip notice instead of a Delivery run. A Markdown file in a
-`plans` directory without task headings is remembered and gets a heading
-format reminder; outside `plans` directories, writes without parsed tasks
+Outside a git repository, an approved debug plan or plan with a task-like
+`### Task` heading gets a skip notice instead of a run. A non-debug Markdown
+file in a `plans` directory without task headings is remembered and gets a
+heading format reminder; outside `plans` directories, writes without parsed tasks
 are ignored. It never asks the user anything: routing is the router's job.
 """
 
@@ -39,11 +41,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from route_task import TASK_CANDIDATE, check, parse_plan  # noqa: E402
+from route_task import TASK_CANDIDATE, check, is_debug_plan, parse_plan  # noqa: E402
 
 SUBAGENT_DRIVEN = "superpowers:subagent-driven-development"
 WRITING_PLANS = "superpowers:writing-plans"
 RUN_SKILL = "delivery:orchestration"
+DEBUG_SKILL = "delivery:debugging"
 PLAN_EDIT_TOOLS = {"Write", "Edit", "MultiEdit"}
 STATE_TTL_SECONDS = 30 * 24 * 3600
 PLAN_TOKEN = re.compile(r"[^\s`'\"()\[\]<>]+\.md(?!\w)", re.IGNORECASE)
@@ -54,6 +57,36 @@ TASK_RULES = """- Every file change belongs to a task. Text outside tasks is con
 - List every file the task creates, modifies, tests or deletes: repository-relative, in backticks. The file list picks the implementing agent.
 - Each task stands alone: its agent implements only that task. Name the functions, types and signatures that later tasks rely on.
 - Inside a task use no `##` or `###` headings outside fenced code blocks; the next one ends the task."""
+
+TRIAGE = """# Planning or debugging
+
+Read the request, error, relevant code and recent changes. Do not run the program or reproduce the bug in plan mode. Use the first matching rule:
+
+1. When the request says which plan to write (a debug plan or a task plan), write that plan.
+2. If the user only wants to know why something went wrong, write a `# Debug:` plan with `**Scope:** analysis`, even if the cause is obvious. "Explain why" and "do not change code" for a reported defect call for diagnosis, not a standalone answer. Put observations in Initial research and leave experiments for the approved run.
+3. For a change from a named `docs/debugging/` report with `**Outcome:** needs-plan`, write a task plan for its `## Handoff`. Reuse the Evidence and Root cause.
+4. For a defect (wrong output, error, crash, failing test or CI job, regression or slowdown), write a debug plan unless the code confirms the cause. For a confirmed cause, write a task plan starting with a failing regression test.
+5. For new or changed behavior, write a task plan. Other research or answers that change no files have no `### Task` headings and run without Delivery.
+
+A debug plan has no `### Task` headings and exactly this shape:
+
+# Debug: <the problem in one line>
+
+**Scope:** fix
+
+## Problem
+<what happens, what was expected, where; quote error messages exactly>
+
+## Initial research
+- <a fact you read> [source: <path:line, the request or a log>]
+
+## Hypotheses to test
+1. <a cause, stated so that one test can refute it>. Test: <the command or experiment that would show it>
+
+## Reproduction
+<the command, test or steps the debug run tries first, or "unknown">
+
+Replace `**Scope:** fix` with `**Scope:** analysis` for diagnosis only. Keep the English headings even in another language. Approving a debug plan starts a report in `docs/debugging/`, not a fix. Delivery asks before changing code."""
 
 PLAN_MODE_FORMAT = f"""# Delivery plans
 
@@ -74,7 +107,8 @@ Rules:
 {TASK_RULES}
 - The heading is `### Task N: <title>` with the English word Task, even in a plan written in another language.
 - Calling ExitPlanMode checks these rules and lists every violation.
-- A plan that changes no files (research, analysis, an answer) has no `### Task` headings and runs without delivery."""
+
+{TRIAGE}"""
 
 SUPERPOWERS_FORMAT = f"""Delivery is installed. When your human partner picks subagent-driven execution for this plan, the delivery plugin implements it instead of {SUBAGENT_DRIVEN}: each task goes to the developer agent that owns its files, is reviewed and committed. Keep the writing-plans structure and follow these rules as well:
 - Each task heading is exactly `### Task N: <title>`, with the English word Task even when the plan is written in another language.
@@ -175,6 +209,16 @@ def takeover(plan: Path, tasks: int, replaced: str) -> str:
     )
 
 
+def debug_takeover(plan: Path) -> str:
+    """Direct Claude to the debug run for the approved plan."""
+
+    return (
+        f"{plan} is a debug plan: Delivery starts its debug run instead of executing the plan step by step. "
+        "Do not change project files yourself: the run reproduces the problem, tests the hypotheses and asks before any fix.\n\n"
+        f"Invoke the Skill tool now with skill `{DEBUG_SKILL}` and args `{plan}`, and carry out its Debug run."
+    )
+
+
 def plan_written(data: dict) -> dict | None:
     if data.get("agent_id"):
         return None
@@ -189,6 +233,14 @@ def plan_written(data: dict) -> dict | None:
     if root is None:
         return None
     result = check(root, text)
+    if result["debug"]:
+        if result["problems"]:
+            return context(
+                "PostToolUse",
+                f"Delivery debug plan check failed for {plan}:\n{bullets(result['problems'])}\nFix these sections now.",
+            )
+        return None
+
     if result["tasks"] == 0 and not result["problems"] and not in_plans_dir:
         return None
     remember_plan(data, plan)
@@ -266,6 +318,12 @@ def plan_proposed(data: dict) -> dict | None:
     if not text or root is None:
         return None
     result = check(root, text)
+    if result["debug"] and result["problems"]:
+        return deny(
+            f"Delivery debug plan check failed for {plan or 'the plan'}:\n{bullets(result['problems'])}\n"
+            "Fix these sections in the plan file, then call ExitPlanMode again."
+        )
+
     violations = result["problems"] + result["no_files"]
     if not violations:
         return None
@@ -281,12 +339,27 @@ def plan_approved(data: dict) -> dict | None:
     if plan is None:
         return None
     text = plan.read_text(errors="replace")
-    if not TASK_CANDIDATE.search(text):
+    debug = is_debug_plan(text)
+    if not debug and not TASK_CANDIDATE.search(text):
         return None
     root = git_root(data.get("cwd") or ".")
     if root is None:
+        if debug:
+            return {"systemMessage": "Delivery skipped: not a git repository. The debug plan runs without the debug run."}
         return {"systemMessage": "Delivery skipped: not a git repository. The plan runs without delivery."}
     result = check(root, text)
+    if result["debug"]:
+        if result["problems"]:
+            return {
+                "systemMessage": f"Delivery skipped: {plan} is a debug plan with errors: "
+                f"{' '.join(result['problems'])} The plan runs without the debug run.",
+            }
+        return context(
+            "PostToolUse",
+            "<critical>\n" + debug_takeover(plan) + "\n</critical>",
+            "Delivery: debug plan — starting the debug run.",
+        )
+
     if result["tasks"] == 0:
         return None
     if result["problems"]:
