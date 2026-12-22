@@ -2,7 +2,7 @@
 
 Delivery runs approved plans task by task, or delivers an existing plan with `/delivery:execute <PLAN_PATH>`. Each task goes to the agent the router selects from its file list, then receives a review and its own commit. After the last task, Delivery runs the plan's Verification, QA when the change is testable, and a full code review. It ends by writing a change overview for the reviewer. Delivery never asks which developer should implement a task. When a bug's cause is unconfirmed, a [debug run](#debugging) gathers evidence, tries to reproduce the bug and tests hypotheses before asking whether to fix it.
 
-**Version:** 0.13.0
+**Version:** 0.13.1
 
 ## How a delivery starts
 
@@ -56,8 +56,9 @@ Number tasks 1, 2, 3… in execution order, each number exactly once; put produc
 
 In plan mode, the planner reads the error, the code it points to and recent changes before choosing a plan. This triage is read-only. You can override it by asking for a debug plan or a task plan, and you approve or reject the plan it writes.
 
-- Use a debug plan for wrong existing behavior (an error, crash, failing test or CI job, wrong output, regression or slowdown) whose cause the code does not confirm, or when the request asks only for analysis of such a problem.
-- Use a task plan for new or changed behavior, or a defect whose cause the code confirms. For a defect, the fix task starts with a failing regression test.
+- If you ask only why something went wrong, you get a debug plan with `**Scope:** analysis` even when the cause is clear. Delivery waits for plan approval before reproducing the problem.
+- For a requested fix, use a debug plan when the cause is unclear. If the code confirms the cause, use a task plan starting with a failing regression test.
+- Use a task plan for new or changed behavior.
 - Use a task plan when the request names a `needs-plan` [debug report](#back-to-planning). The handoff describes what to plan.
 
 In OMP, [Plan Review](plan-review.md) also reviews debug plans before approval. `/delivery:debug` bypasses plan mode and Plan Review.
@@ -193,7 +194,7 @@ If possible secrets remain or the check did not run successfully after three inv
 A fix needs a task plan when:
 
 - (a) It needs more than one Delivery task, including when the fix and regression test span different stacks.
-- (b) It changes a public API, a data schema, a migration, or a file or wire format that other code, systems or users rely on.
+- (b) It changes a public API, a data schema, a migration, or a file or wire format that other code, systems or users rely on. If resolving one of the reported symptoms depends on a consumer confirming that contract, Delivery hands off the whole problem instead of offering a partial fix.
 - (c) Two or more sound fixes involve a trade-off that needs a decision.
 - (d) At least three earlier reports for the same problem have outcome `fix-failed`.
 

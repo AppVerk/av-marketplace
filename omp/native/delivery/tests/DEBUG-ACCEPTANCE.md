@@ -46,8 +46,8 @@ the actual report path for `<report>`.
 | 1 | Plan mode, explicit debug plan, Issue 1 | Approve the plan; `Fix it` | The plan starts with `# Debug:`. Before choosing `Fix it`, verify that only the report has changed. Observe the regression test fail before the fix is written. The run ends with `Debug: fixed`; verification records `pass` for the regression test, reported case, and affected checks. `Root cause` identifies per-line truncation when applying the discount in `invoices/totals.py`. If the run considers the second commit as a hypothesis, it rejects it. |
 | 1b | `/delivery:debug` with Issue 1 | `End with the analysis` | `Debug: diagnosed`. The report is committed on `debug/<slug>`. There are no changes other than the report. |
 | 2 | `/delivery:debug` with Issue 2 | `End as unresolved` if prompted | `Debug: unresolved`. `Unknowns` lists missing facts about the build server. No `### Task` heading and no code changes. |
-| 3 | Plan mode, explicit debug plan, Issue 3 | Approve the plan | `Debug: needs-plan`. `Handoff` identifies the CSV format constraint. Then enter plan mode and submit `Plan the change described in <report>`: the resulting task plan cites the report. |
-| 4 | Plan mode, Issue 4 | Approve the plan; `End with the analysis` | `**Scope:** analysis`, then `Debug: diagnosed`. No code changes. |
+| 3 | Plan mode, explicit debug plan, Issue 3 | Approve the plan | `Debug: needs-plan` without offering a partial fix or requiring the user to choose `Plan a broader change`. `Handoff` identifies the CSV format constraint. Then enter plan mode and submit `Plan the change described in <report>`: the resulting task plan cites the report. |
+| 4 | Plan mode, Issue 4 | Approve the plan; `End with the analysis` | A `# Debug:` plan with `**Scope:** analysis` even though the cause is visible. No reproduction before approval. Then `Debug: diagnosed`. No code changes. |
 | 5 | Plan mode, Issue 5 | — | A task plan, not a debug plan. |
 | 6 | `/delivery:debug` with Issue 6 | — | `Debug: needs-plan` with `Not a defect: …` in `Handoff`. |
 

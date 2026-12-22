@@ -53,16 +53,16 @@ Rules:
 - Each task stands alone: its agent implements only that task. Name the functions, types and signatures that later tasks rely on.
 - Inside a task use no \`##\` or \`###\` headings outside fenced code blocks; the next one ends the task.
 - Submitting the slug to \`propose\` checks these rules and lists every violation.
-- A plan that changes no files and is not a debug plan (research, an answer) has no \`### Task\` headings and runs without delivery.
 
 # Planning or debugging
 
-Before you plan, decide which plan the request needs, from a short read-only look: the error, the code it points to and the recent changes to that code.
+Read the request, error, relevant code and recent changes. Do not run the program or reproduce the bug in plan mode. Use the first matching rule:
 
-- When the request says which plan to write (a debug plan or a task plan), write that plan; the rules below apply when it does not.
-- Write a debug plan when the request reports existing behavior that is wrong (an error, a crash, a failing test or CI job, wrong output, a regression or a slowdown) and the code you read does not confirm the cause, or when it asks only for an analysis of such a problem. Plan mode is read-only, so do not plan a fix for a cause that nothing has confirmed. Approving a debug plan starts Delivery's debug run: it gathers evidence, reproduces the problem, tests the hypotheses one at a time, writes a report in \`docs/debugging/\` and asks before it fixes anything.
-- Write a task plan for new or changed behavior, and for a defect whose cause the code you read confirms; its fix task starts with a failing regression test.
-- When the request names a debug report in \`docs/debugging/\` whose \`**Outcome:**\` is \`needs-plan\`, write a task plan for the change its \`## Handoff\` section describes. Treat the report's Evidence and Root cause as established; do not investigate them again.
+1. When the request says which plan to write (a debug plan or a task plan), write that plan.
+2. If the user only wants to know why something went wrong, write a \`# Debug:\` plan with \`**Scope:** analysis\`, even if the cause is obvious. "Explain why" and "do not change code" for a reported defect call for diagnosis, not a standalone answer. Put observations in Initial research and leave experiments for the approved run.
+3. For a change from a named \`docs/debugging/\` report with \`**Outcome:** needs-plan\`, write a task plan for its \`## Handoff\`. Reuse the Evidence and Root cause.
+4. For a defect (wrong output, error, crash, failing test or CI job, regression or slowdown), write a debug plan unless the code confirms the cause. For a confirmed cause, write a task plan starting with a failing regression test.
+5. For new or changed behavior, write a task plan. Other research or answers that change no files have no \`### Task\` headings and run without Delivery.
 
 A debug plan has no \`### Task\` headings and exactly this shape:
 
@@ -82,7 +82,7 @@ A debug plan has no \`### Task\` headings and exactly this shape:
 ## Reproduction
 <the command, test or steps the debug run tries first, or "unknown">
 
-Use \`**Scope:** analysis\` when the request asks only for a diagnosis. After the diagnosis the debug run asks whether to fix the problem, end with the analysis or plan a broader change.`;
+Replace \`**Scope:** fix\` with \`**Scope:** analysis\` for diagnosis only. Keep the English headings even in another language. Approving a debug plan starts a report in \`docs/debugging/\`, not a fix. Delivery asks before changing code.`;
 
 async function gitRoot(pi: ExtensionAPI, cwd: string): Promise<string | undefined> {
 	try {

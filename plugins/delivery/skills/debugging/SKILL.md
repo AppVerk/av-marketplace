@@ -73,9 +73,9 @@ Debug plans can use LF or CRLF line endings, including when submitted inline thr
 ### 5. Decision
 
 1. Fill `## Root cause`: what is wrong, where the wrong value or state comes from, and why that produces the symptom. Cite the confirmed `H<n>` and its `E<n>` evidence. Remove any remaining temporary files and edits from this run inside `REPO` before validating the report.
-2. A broader plan is required when any of these holds:
+2. Check the proposed fix against **every symptom in Problem** before offering `Fix it`. Do not narrow the report to the part you reproduced. A broader plan is required when any of these holds:
    - The fix needs more than one Delivery task, including when its files span more than one stack or the regression test belongs to a different stack from the fix. For the proposed file list, run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/route_task.py files . '<path1>' '<path2>'` with one separately quoted argument per path, using the apostrophe rule above. `"stack": "split"` cannot go in one task.
-   - The fix changes a public API, a data schema, a migration, or a file or wire format that other code, systems or users rely on.
+   - The fix changes a public API, a data schema, a migration, or a file or wire format that other code, systems or users rely on. This includes a reported symptom whose resolution depends on another consumer confirming the contract (such as the units of an exported value). Record that decision in Handoff instead of offering a partial fix.
    - Two or more sound fixes differ in a trade-off that needs a decision.
    - At least 3 earlier reports of the same problem have outcome `fix-failed`.
 
